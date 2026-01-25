@@ -1,0 +1,6 @@
+NEXUS unified directory created.
+Primary predictions: 20 files
+Advanced predictions: 0 files
+Visualizations: 10 files
+Primary submission: /Users/amar/Codes/Neurotrack/NEXUS/primary/predictions/submission.zip
+Advanced submission: /Users/amar/Codes/Neurotrack/NEXUS/advanced/predictions/submission_challenge.zip
