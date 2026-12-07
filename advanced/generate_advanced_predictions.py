@@ -21,145 +21,17 @@ import warnings
 
 warnings.filterwarnings('ignore')
 
-from scipy.linalg import eigh
-
-# Add primary models to path
+# Add advanced and primary directories to path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "primary"))
 
-from models.eegnet import EEGNet
-from models.deepconv import ShallowConvNet
-from models.advanced import ATCNet, MixNet
-
-
-# ============================================
-# CSP Implementation (must match training)
-# ============================================
-
-class CSPMultiClass:
-    """CSP for multi-class classification with proper regularization."""
-    
-    def __init__(self, n_components=6, reg=1e-4):
-        self.n_components = n_components
-        self.reg = reg
-        self.filters = {}
-    
-    def fit(self, X, y):
-        classes = np.unique(y)
-        n_channels = X.shape[1]
-        
-        for i, c1 in enumerate(classes):
-            for c2 in classes[i+1:]:
-                X1, X2 = X[y == c1], X[y == c2]
-                
-                def avg_cov(data):
-                    covs = []
-                    for trial in data:
-                        cov = np.cov(trial) + self.reg * np.eye(n_channels)
-                        covs.append(cov / np.trace(cov))
-                    return np.mean(covs, axis=0)
-                
-                C1 = avg_cov(X1)
-                C2 = avg_cov(X2)
-                
-                try:
-                    eigvals, eigvecs = eigh(C1, C1 + C2)
-                    idx = np.argsort(eigvals)
-                    n = self.n_components // 2
-                    selected = np.concatenate([idx[:n], idx[-n:]])
-                    self.filters[(c1, c2)] = eigvecs[:, selected].T
-                except:
-                    self.filters[(c1, c2)] = np.eye(n_channels)[:self.n_components]
-        
-        return self
-    
-    def transform(self, X):
-        features = []
-        for W in self.filters.values():
-            X_filtered = np.array([W @ x for x in X])
-            var = np.var(X_filtered, axis=2)
-            var = np.clip(var, 1e-10, None)
-            features.append(np.log(var))
-        return np.hstack(features)
-    
-    def fit_transform(self, X, y):
-        return self.fit(X, y).transform(X)
-
-# ============================================
-# Multi-Task Models (same as training)
-# ============================================
-
-class MultiTaskEEGNet(torch.nn.Module):
-    def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, 
-                 F1=8, F2=16, D=2, dropout=0.5):
-        super().__init__()
-        self.backbone = EEGNet(n_channels, n_timepoints, F2, F1, F2, D, dropout=dropout)
-        self.backbone.classifier = torch.nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        self.limb_head = torch.nn.Linear(feat_size, n_limb)
-        self.exec_head = torch.nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
-
-
-class MultiTaskShallowConvNet(torch.nn.Module):
-    def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, dropout=0.5):
-        super().__init__()
-        self.backbone = ShallowConvNet(n_channels, n_timepoints, 64, dropout=dropout)
-        self.backbone.classifier = torch.nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        self.limb_head = torch.nn.Linear(feat_size, n_limb)
-        self.exec_head = torch.nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
-
-
-class MultiTaskATCNet(torch.nn.Module):
-    def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, dropout=0.3):
-        super().__init__()
-        self.backbone = ATCNet(n_channels, n_timepoints, 64, 
-                               n_windows=3, tcn_depth=2, dropout=dropout)
-        self.backbone.fc = torch.nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        self.limb_head = torch.nn.Linear(feat_size, n_limb)
-        self.exec_head = torch.nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
-
-
-class MultiTaskMixNet(torch.nn.Module):
-    def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, dropout=0.3):
-        super().__init__()
-        self.backbone = MixNet(n_channels, n_timepoints, 64, dropout=dropout)
-        self.backbone.fc = torch.nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        self.limb_head = torch.nn.Linear(feat_size, n_limb)
-        self.exec_head = torch.nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
+from train_advanced_ensemble import (
+    CSPMultiClass,
+    MultiTaskEEGNet,
+    MultiTaskShallowConvNet,
+    MultiTaskATCNet,
+    MultiTaskMixNet,
+)
 
 
 def main():

@@ -12,7 +12,6 @@ Implements classical and advanced feature extraction methods:
 import numpy as np
 from scipy import signal
 from scipy.linalg import eigh
-import pywt
 from typing import Dict, List, Tuple, Optional
 from sklearn.base import BaseEstimator, TransformerMixin
 
@@ -45,6 +44,18 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
         self.filters_ = {}  # Spatial filters for each class pair
         self.classes_ = None
     
+    def _compute_epoch_covariances(self, X: np.ndarray) -> np.ndarray:
+        """Compute trace-normalized covariance matrix for each epoch."""
+        n_timepoints = X.shape[2]
+        work_dtype = np.float32 if X.dtype == np.float32 else np.float64
+        X_w = np.asarray(X, dtype=work_dtype)
+        X_centered = X_w - X_w.mean(axis=2, keepdims=True)
+        covs = np.matmul(X_centered, X_centered.transpose(0, 2, 1)).astype(np.float64) / max(n_timepoints - 1, 1)
+        traces = np.trace(covs, axis1=1, axis2=2)
+        traces = np.where(traces == 0, 1.0, traces)
+        covs /= traces[:, np.newaxis, np.newaxis]
+        return covs
+
     def _compute_covariance(self, X: np.ndarray) -> np.ndarray:
         """
         Compute normalized covariance matrix.
@@ -55,16 +66,7 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
         Returns:
             Mean covariance matrix, shape (n_channels, n_channels)
         """
-        n_epochs, n_channels, n_timepoints = X.shape
-        covs = np.zeros((n_epochs, n_channels, n_channels))
-        
-        for i in range(n_epochs):
-            # Compute covariance and normalize by trace
-            cov = np.cov(X[i])
-            covs[i] = cov / np.trace(cov)
-        
-        # Return mean covariance
-        return np.mean(covs, axis=0)
+        return np.mean(self._compute_epoch_covariances(X), axis=0)
     
     def _regularize_cov(self, cov: np.ndarray) -> np.ndarray:
         """Apply Tikhonov regularization to covariance matrix."""
@@ -124,23 +126,26 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
         """
         self.classes_ = np.unique(y)
         n_classes = len(self.classes_)
-        
+        self.filters_ = {}
+
+        # Compute per-epoch trace-normalized covariances once and reuse across classes
+        epoch_covs = self._compute_epoch_covariances(X)
+        total_cov_sum = epoch_covs.sum(axis=0)
+        total_count = len(X)
+
         if n_classes == 2:
-            # Binary case
-            cov0 = self._compute_covariance(X[y == self.classes_[0]])
-            cov1 = self._compute_covariance(X[y == self.classes_[1]])
+            cov0 = epoch_covs[y == self.classes_[0]].mean(axis=0)
+            cov1 = epoch_covs[y == self.classes_[1]].mean(axis=0)
             self.filters_[(0, 1)] = self._compute_csp_filters(cov0, cov1)
         else:
-            # Multi-class: One-vs-Rest
-            for i, cls in enumerate(self.classes_):
+            for cls in self.classes_:
                 mask_pos = (y == cls)
-                mask_neg = ~mask_pos
-                
-                cov_pos = self._compute_covariance(X[mask_pos])
-                cov_neg = self._compute_covariance(X[mask_neg])
-                
+                n_pos = int(np.sum(mask_pos))
+                cov_pos_sum = epoch_covs[mask_pos].sum(axis=0)
+                cov_pos = cov_pos_sum / n_pos
+                cov_neg = (total_cov_sum - cov_pos_sum) / (total_count - n_pos)
                 self.filters_[cls] = self._compute_csp_filters(cov_pos, cov_neg)
-        
+
         return self
     
     def transform(self, X: np.ndarray) -> np.ndarray:
@@ -156,20 +161,23 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
         n_epochs = X.shape[0]
         features_list = []
         
-        for key, filters in self.filters_.items():
-            # Apply spatial filter
-            filtered = np.array([filters.T @ x for x in X])  # (n_epochs, n_components, n_timepoints)
-            
+        work_dtype = np.float32 if X.dtype == np.float32 else np.float64
+        for filters in self.filters_.values():
+            # Apply spatial filter across all epochs via single tensordot contraction
+            W = filters.T.astype(work_dtype, copy=False)
+            filtered = np.tensordot(W, X, axes=([1], [1])).transpose(1, 0, 2)
+
             # Compute variance (CSP features)
-            var = np.var(filtered, axis=2)  # (n_epochs, n_components)
-            
+            var = np.var(filtered, axis=2, dtype=np.float64)  # (n_epochs, n_components)
+
             # Normalize variance
-            var = var / np.sum(var, axis=1, keepdims=True)
-            
+            var_sum = np.sum(var, axis=1, keepdims=True)
+            var = var / np.where(var_sum == 0, 1.0, var_sum)
+
             # Log transform
             if self.log:
                 var = np.log(var + 1e-10)
-            
+
             features_list.append(var)
         
         return np.hstack(features_list)
@@ -257,23 +265,25 @@ class FrequencyFeatureExtractor(BaseEstimator, TransformerMixin):
         Returns:
             Frequency features, shape (n_epochs, n_channels * n_bands)
         """
-        n_epochs, n_channels, _ = X.shape
+        n_epochs, n_channels, n_timepoints = X.shape
         n_bands = len(self.bands)
-        
-        features = np.zeros((n_epochs, n_channels, n_bands))
-        
-        for epoch_idx in range(n_epochs):
-            for ch_idx in range(n_channels):
-                freqs, psd = self._compute_psd(X[epoch_idx, ch_idx])
-                
-                # Total power for relative calculation
-                total_power = np.sum(psd) if self.relative else 1.0
-                
-                for band_idx, (band_name, band_range) in enumerate(self.bands.items()):
-                    power = self._compute_band_power(freqs, psd, band_range)
-                    features[epoch_idx, ch_idx, band_idx] = power / (total_power + 1e-10)
-        
-        # Reshape to (n_epochs, n_features)
+
+        if self.method == 'welch':
+            nperseg = min(256, n_timepoints)
+            freqs, psd = signal.welch(X, fs=self.fs, nperseg=nperseg, axis=-1)
+        else:
+            freqs = np.fft.rfftfreq(n_timepoints, 1 / self.fs)
+            psd = np.abs(np.fft.rfft(X, axis=-1)) ** 2 / n_timepoints
+
+        total_power = np.sum(psd, axis=-1) if self.relative else 1.0
+        denom = total_power + 1e-10
+
+        features = np.zeros((n_epochs, n_channels, n_bands), dtype=np.float64)
+        for band_idx, (low, high) in enumerate(self.bands.values()):
+            mask = (freqs >= low) & (freqs <= high)
+            if np.any(mask):
+                features[:, :, band_idx] = np.mean(psd[..., mask], axis=-1) / denom
+
         return features.reshape(n_epochs, -1)
 
 
@@ -334,6 +344,8 @@ class WaveletFeatureExtractor(BaseEstimator, TransformerMixin):
         Returns:
             Wavelet features
         """
+        import pywt
+
         n_epochs, n_channels, _ = X.shape
         
         # Compute features for first sample to get size
@@ -375,35 +387,20 @@ class HjorthParameterExtractor(BaseEstimator, TransformerMixin):
         Returns:
             Hjorth parameters, shape (n_epochs, n_channels * 3)
         """
-        n_epochs, n_channels, _ = X.shape
-        features = np.zeros((n_epochs, n_channels, 3))
-        
-        for epoch_idx in range(n_epochs):
-            for ch_idx in range(n_channels):
-                x = X[epoch_idx, ch_idx]
-                
-                # First and second derivatives
-                dx = np.diff(x)
-                ddx = np.diff(dx)
-                
-                # Variances
-                var_x = np.var(x)
-                var_dx = np.var(dx)
-                var_ddx = np.var(ddx)
-                
-                # Activity
-                activity = var_x
-                
-                # Mobility
-                mobility = np.sqrt(var_dx / (var_x + 1e-10))
-                
-                # Complexity
-                mobility_dx = np.sqrt(var_ddx / (var_dx + 1e-10))
-                complexity = mobility_dx / (mobility + 1e-10)
-                
-                features[epoch_idx, ch_idx] = [activity, mobility, complexity]
-        
-        return features.reshape(n_epochs, -1)
+        X64 = np.asarray(X, dtype=np.float64)
+        dx = np.diff(X64, axis=-1)
+        ddx = np.diff(dx, axis=-1)
+
+        var_x = np.var(X64, axis=-1)
+        var_dx = np.var(dx, axis=-1)
+        var_ddx = np.var(ddx, axis=-1)
+
+        mobility = np.sqrt(var_dx / (var_x + 1e-10))
+        mobility_dx = np.sqrt(var_ddx / (var_dx + 1e-10))
+        complexity = mobility_dx / (mobility + 1e-10)
+
+        features = np.stack([var_x, mobility, complexity], axis=-1)
+        return features.reshape(X.shape[0], -1)
 
 
 class StatisticalFeatureExtractor(BaseEstimator, TransformerMixin):
@@ -441,40 +438,29 @@ class StatisticalFeatureExtractor(BaseEstimator, TransformerMixin):
             Statistical features
         """
         from scipy import stats
-        
+
         n_epochs, n_channels, n_timepoints = X.shape
         segment_size = n_timepoints // self.n_segments
-        
-        features_list = []
-        
-        for epoch_idx in range(n_epochs):
-            epoch_features = []
-            
-            for ch_idx in range(n_channels):
-                for seg_idx in range(self.n_segments):
-                    start = seg_idx * segment_size
-                    end = start + segment_size
-                    segment = X[epoch_idx, ch_idx, start:end]
-                    
-                    seg_features = []
-                    if 'mean' in self.features:
-                        seg_features.append(np.mean(segment))
-                    if 'std' in self.features:
-                        seg_features.append(np.std(segment))
-                    if 'skew' in self.features:
-                        seg_features.append(stats.skew(segment))
-                    if 'kurtosis' in self.features:
-                        seg_features.append(stats.kurtosis(segment))
-                    if 'max' in self.features:
-                        seg_features.append(np.max(segment))
-                    if 'min' in self.features:
-                        seg_features.append(np.min(segment))
-                    
-                    epoch_features.extend(seg_features)
-            
-            features_list.append(epoch_features)
-        
-        return np.array(features_list)
+        usable = segment_size * self.n_segments
+        segs = np.asarray(X[:, :, :usable], dtype=np.float64).reshape(
+            n_epochs, n_channels, self.n_segments, segment_size
+        )
+
+        stat_arrays = []
+        if 'mean' in self.features:
+            stat_arrays.append(np.mean(segs, axis=-1))
+        if 'std' in self.features:
+            stat_arrays.append(np.std(segs, axis=-1))
+        if 'skew' in self.features:
+            stat_arrays.append(stats.skew(segs, axis=-1))
+        if 'kurtosis' in self.features:
+            stat_arrays.append(stats.kurtosis(segs, axis=-1))
+        if 'max' in self.features:
+            stat_arrays.append(np.max(segs, axis=-1))
+        if 'min' in self.features:
+            stat_arrays.append(np.min(segs, axis=-1))
+
+        return np.stack(stat_arrays, axis=-1).reshape(n_epochs, -1)
 
 
 class FeatureUnion:

@@ -77,21 +77,41 @@ def apply_kernel(
     """
     kernel_length = len(weights)
     output_length = len(x) - (kernel_length - 1) * dilation
-    
+
     if output_length <= 0:
         return 0.0, 0.0
-    
-    output = np.zeros(output_length)
-    
-    for i in range(output_length):
-        val = 0.0
-        for j in range(kernel_length):
-            val += weights[j] * x[i + j * dilation]
-        output[i] = val + bias
-    
-    ppv = np.mean(output > 0)
-    max_val = np.max(output)
-    
+
+    output = np.full(output_length, bias, dtype=np.float64)
+    for j in range(kernel_length):
+        w_j = weights[j]
+        if w_j != 0.0:
+            output += w_j * x[j * dilation : j * dilation + output_length]
+
+    return float(np.mean(output > 0)), float(np.max(output))
+
+
+def _apply_kernel_batch(
+    X: np.ndarray,
+    weights: np.ndarray,
+    dilation: int,
+    bias: float,
+    compute_max: bool = True
+) -> Tuple[np.ndarray, Optional[np.ndarray]]:
+    """Vectorized dilated 1D convolution across (n_samples, n_channels, n_timepoints)."""
+    kernel_length = len(weights)
+    output_length = X.shape[-1] - (kernel_length - 1) * dilation
+    if output_length <= 0:
+        zeros = np.zeros(X.shape[:2], dtype=np.float64)
+        return zeros, (zeros if compute_max else None)
+
+    output = np.full((X.shape[0], X.shape[1], output_length), bias, dtype=np.float64)
+    for j in range(kernel_length):
+        w_j = weights[j]
+        if w_j != 0.0:
+            output += w_j * X[:, :, j * dilation : j * dilation + output_length]
+
+    ppv = np.mean(output > 0, axis=-1)
+    max_val = np.max(output, axis=-1) if compute_max else None
     return ppv, max_val
 
 
@@ -141,27 +161,19 @@ class RocketTransformer(BaseEstimator, TransformerMixin):
         if self.kernels_ is None:
             raise ValueError("Transformer not fitted. Call fit() first.")
         
-        n_samples, n_channels, n_timepoints = X.shape
+        n_samples, n_channels, _ = X.shape
         weights, lengths, biases, dilations = self.kernels_
-        
-        # Output: PPV and max for each kernel and channel
-        n_features = self.num_kernels * n_channels * 2
-        features = np.zeros((n_samples, n_features))
-        
-        for sample_idx in range(n_samples):
-            feat_idx = 0
-            for kernel_idx in range(self.num_kernels):
-                w = weights[kernel_idx]
-                d = dilations[kernel_idx]
-                b = biases[kernel_idx]
-                
-                for ch_idx in range(n_channels):
-                    ppv, max_val = apply_kernel(X[sample_idx, ch_idx], w, d, b)
-                    features[sample_idx, feat_idx] = ppv
-                    features[sample_idx, feat_idx + 1] = max_val
-                    feat_idx += 2
-        
-        return features
+
+        # Output layout: per kernel, per channel, (ppv, max_val)
+        features = np.empty((n_samples, self.num_kernels, n_channels, 2), dtype=np.float64)
+        for kernel_idx in range(self.num_kernels):
+            ppv, max_val = _apply_kernel_batch(
+                X, weights[kernel_idx], int(dilations[kernel_idx]), float(biases[kernel_idx]), compute_max=True
+            )
+            features[:, kernel_idx, :, 0] = ppv
+            features[:, kernel_idx, :, 1] = max_val
+
+        return features.reshape(n_samples, -1)
 
 
 class MiniRocketTransformer(BaseEstimator, TransformerMixin):
@@ -219,19 +231,20 @@ class MiniRocketTransformer(BaseEstimator, TransformerMixin):
         
         weights, dilations, biases = self._generate_kernels(n_timepoints)
         
-        # Compute biases from quantiles of convolution outputs
-        for i in range(min(100, self.num_kernels)):  # Sample kernels for bias
-            outputs = []
-            for sample_idx in range(min(100, n_samples)):  # Sample data
-                for ch_idx in range(n_channels):
-                    for j in range(0, n_timepoints - 8 * dilations[i], dilations[i] * 2):
-                        val = 0
-                        for k in range(9):
-                            val += weights[i][k] * X[sample_idx, ch_idx, j + k * dilations[i]]
-                        outputs.append(val)
-            
-            if outputs:
-                biases[i] = -np.quantile(outputs, np.random.uniform(0.1, 0.9))
+        # Compute biases from quantiles of convolution outputs (vectorized)
+        X_sub = X[: min(100, n_samples)]
+        for i in range(min(100, self.num_kernels)):
+            d = int(dilations[i])
+            end = n_timepoints - 8 * d
+            if end > 0:
+                step = d * 2
+                idx = np.arange(0, end, step)
+                out = np.zeros((X_sub.shape[0], n_channels, len(idx)), dtype=np.float64)
+                w = weights[i]
+                for k in range(9):
+                    if w[k] != 0.0:
+                        out += w[k] * X_sub[:, :, idx + k * d]
+                biases[i] = -np.quantile(out, np.random.uniform(0.1, 0.9))
         
         self.kernels_ = (weights, dilations, biases)
         
@@ -242,26 +255,18 @@ class MiniRocketTransformer(BaseEstimator, TransformerMixin):
         if self.kernels_ is None:
             raise ValueError("Transformer not fitted.")
         
-        n_samples, n_channels, n_timepoints = X.shape
+        n_samples, n_channels, _ = X.shape
         weights, dilations, biases = self.kernels_
-        
-        # Only PPV features
-        n_features = self.num_kernels * n_channels
-        features = np.zeros((n_samples, n_features))
-        
-        for sample_idx in range(n_samples):
-            feat_idx = 0
-            for kernel_idx in range(self.num_kernels):
-                w = weights[kernel_idx]
-                d = dilations[kernel_idx]
-                b = biases[kernel_idx]
-                
-                for ch_idx in range(n_channels):
-                    ppv, _ = apply_kernel(X[sample_idx, ch_idx], w, d, b)
-                    features[sample_idx, feat_idx] = ppv
-                    feat_idx += 1
-        
-        return features
+
+        # Output layout: per kernel, per channel, ppv
+        features = np.empty((n_samples, self.num_kernels, n_channels), dtype=np.float64)
+        for kernel_idx in range(self.num_kernels):
+            ppv, _ = _apply_kernel_batch(
+                X, weights[kernel_idx], int(dilations[kernel_idx]), float(biases[kernel_idx]), compute_max=False
+            )
+            features[:, kernel_idx, :] = ppv
+
+        return features.reshape(n_samples, -1)
 
 
 class RocketClassifier(BaseEstimator):

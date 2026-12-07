@@ -23,18 +23,18 @@ from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
-# Optional imports
+# Optional imports (catch Exception too: e.g. XGBoostError/OSError when libomp is missing)
 try:
     import xgboost as xgb
     HAS_XGB = True
-except ImportError:
+except Exception:
     xgb = None
     HAS_XGB = False
 
 try:
     import lightgbm as lgb
     HAS_LGB = True
-except ImportError:
+except Exception:
     lgb = None
     HAS_LGB = False
 
@@ -252,8 +252,21 @@ class EnsembleClassifier:
             else:
                 self.models.append(model)
         
-        self.weights = weights if weights else [1.0] * len(self.models)
-        self.weights = np.array(self.weights) / sum(self.weights)  # Normalize
+        if weights is not None:
+            w = np.asarray(weights, dtype=np.float64)
+            if len(w) != len(self.models):
+                raise ValueError(
+                    f"Length of weights ({len(w)}) must match number of models ({len(self.models)})"
+                )
+            if np.any(~np.isfinite(w)) or np.any(w < 0):
+                raise ValueError("Ensemble weights must be finite and non-negative")
+            w_sum = float(np.sum(w))
+            if w_sum <= 0.0:
+                raise ValueError("Sum of ensemble weights must be strictly positive")
+            self.weights = w / w_sum
+        else:
+            n = len(self.models)
+            self.weights = np.full(n, 1.0 / n, dtype=np.float64) if n > 0 else np.array([], dtype=np.float64)
         
         self.meta_learner = None
         if voting == 'stacking':
@@ -283,36 +296,41 @@ class EnsembleClassifier:
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         """Get ensemble probability predictions."""
         all_probs = []
-        
-        for model in self.models:
+        active_indices = []
+
+        for idx, model in enumerate(self.models):
             try:
                 probs = model.predict_proba(X)
                 all_probs.append(probs)
+                active_indices.append(idx)
             except Exception as e:
                 print(f"Warning: Model prediction failed: {e}")
                 continue
-        
+
         if not all_probs:
             raise ValueError("All models failed to predict")
-        
-        all_probs = np.array(all_probs)  # (n_models, n_samples, n_classes)
-        
+
+        all_probs = np.asarray(all_probs, dtype=np.float64)  # (n_active, n_samples, n_classes)
+
         if self.voting == 'soft':
             # Simple average
             return np.mean(all_probs, axis=0)
-        
+
         elif self.voting == 'weighted':
-            # Weighted average
-            weighted_probs = np.zeros_like(all_probs[0])
-            for i, probs in enumerate(all_probs):
-                weighted_probs += self.weights[i] * probs
-            return weighted_probs
-        
+            # Weighted average using aligned, re-normalized active weights
+            active_weights = self.weights[active_indices]
+            w_sum = float(np.sum(active_weights))
+            if w_sum <= 0.0:
+                active_weights = np.full(len(active_indices), 1.0 / len(active_indices), dtype=np.float64)
+            else:
+                active_weights = active_weights / w_sum
+            return np.tensordot(active_weights, all_probs, axes=([0], [0]))
+
         elif self.voting == 'stacking':
-            # Meta-learner
-            meta_features = np.hstack(all_probs.transpose(1, 0, 2).reshape(X.shape[0], -1))
+            # Meta-learner: (n_samples, n_active * n_classes)
+            meta_features = all_probs.transpose(1, 0, 2).reshape(X.shape[0], -1)
             return self.meta_learner.predict_proba(meta_features)
-        
+
         else:
             raise ValueError(f"Unknown voting method: {self.voting}")
     

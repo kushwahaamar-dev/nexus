@@ -21,62 +21,12 @@ from pathlib import Path
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 from scipy import signal
-from scipy.linalg import eigh, sqrtm, inv
+from scipy.linalg import eigh
 import sys
 
-# ============================================
-# EUCLIDEAN ALIGNMENT (Critical for cross-subject!)
-# ============================================
-
-class EuclideanAlignment:
-    """
-    Euclidean Alignment for cross-subject EEG transfer.
-    
-    Aligns covariance matrices to reduce inter-subject variability.
-    This is CRITICAL for evaluation on unseen subjects.
-    
-    Reference: He & Wu, 2019 - "Transfer Learning for BCIs"
-    """
-    
-    def __init__(self, reg=1e-6):
-        self.reg = reg
-        self.ref_matrix = None
-    
-    def fit(self, X):
-        """Compute reference alignment matrix from training data."""
-        n_samples, n_channels, n_times = X.shape
-        
-        # Compute mean covariance
-        covs = []
-        for i in range(n_samples):
-            cov = np.cov(X[i])
-            cov += self.reg * np.eye(n_channels)  # Regularization
-            covs.append(cov)
-        
-        mean_cov = np.mean(covs, axis=0)
-        
-        # Compute inverse square root for whitening
-        try:
-            self.ref_matrix = inv(sqrtm(mean_cov)).real
-        except:
-            self.ref_matrix = np.eye(n_channels)
-        
-        return self
-    
-    def transform(self, X):
-        """Apply alignment to data."""
-        n_samples = X.shape[0]
-        X_aligned = np.zeros_like(X)
-        
-        for i in range(n_samples):
-            X_aligned[i] = self.ref_matrix @ X[i]
-        
-        return X_aligned
-    
-    def fit_transform(self, X):
-        return self.fit(X).transform(X)
 sys.path.insert(0, str(Path(__file__).parent))
 
+from utils.euclidean_alignment import EuclideanAlignmentFixed as EuclideanAlignment
 from models.eegnet import EEGNet, EEGNetAttention
 from models.deepconv import ShallowConvNet
 from models.ctnet import CTNet

@@ -5,7 +5,7 @@ Proper implementation that avoids overflow/NaN issues.
 """
 
 import numpy as np
-from scipy.linalg import sqrtm, eigh
+from scipy.linalg import eigh
 import warnings
 
 
@@ -43,7 +43,7 @@ class EuclideanAlignmentFixed:
                 warnings.warn("Non-finite values in eigenvalues, using identity")
                 return np.eye(A.shape[0])
             
-            result = eigenvectors @ np.diag(sqrt_inv_eigenvalues) @ eigenvectors.T
+            result = (eigenvectors * sqrt_inv_eigenvalues) @ eigenvectors.T
             
             # Ensure real values
             result = result.real
@@ -62,53 +62,45 @@ class EuclideanAlignmentFixed:
     def fit(self, X):
         """Compute reference alignment matrix from training data."""
         n_samples, n_channels, n_times = X.shape
-        
-        # Normalize each trial first (important for stability!)
-        X_normalized = np.zeros_like(X)
-        for i in range(n_samples):
-            trial = X[i]
-            # Z-score normalize each channel
-            mean = trial.mean(axis=1, keepdims=True)
-            std = trial.std(axis=1, keepdims=True) + 1e-8
-            X_normalized[i] = (trial - mean) / std
-        
-        # Compute covariances with regularization
-        covs = []
-        for i in range(n_samples):
-            trial = X_normalized[i]
-            cov = trial @ trial.T / n_times
-            cov += self.reg * np.eye(n_channels)  # Regularization
-            covs.append(cov)
-        
-        # Mean covariance
-        mean_cov = np.mean(covs, axis=0)
-        
-        # Additional regularization on mean
-        mean_cov += self.reg * np.eye(n_channels)
-        
+
+        # Vectorized per-trial, per-channel z-score normalization (preserving input float precision)
+        work_dtype = np.float32 if X.dtype == np.float32 else np.float64
+        X_w = np.asarray(X, dtype=work_dtype)
+        mean = X_w.mean(axis=2, keepdims=True)
+        std = X_w.std(axis=2, keepdims=True) + work_dtype(1e-8)
+        X_normalized = (X_w - mean) / std
+
+        # Batched per-trial covariance sum -> float64 for accurate eigendecomposition
+        mean_cov = np.matmul(
+            X_normalized, X_normalized.transpose(0, 2, 1)
+        ).sum(axis=0, dtype=np.float64) / (n_samples * n_times)
+
+        # Preserve regularization (per-trial reg + mean reg = 2 * reg * I)
+        mean_cov[np.diag_indices(n_channels)] += 2.0 * self.reg
+
         # Compute inverse square root robustly
         self.ref_matrix = self._robust_sqrtm_inv(mean_cov)
-        
+
         return self
-    
+
     def transform(self, X):
         """Apply alignment to data."""
         if self.ref_matrix is None:
             raise ValueError("Must call fit() before transform()")
-        
-        n_samples = X.shape[0]
-        X_aligned = np.zeros_like(X)
-        
-        for i in range(n_samples):
-            result = self.ref_matrix @ X[i]
-            
-            # Check for numerical issues
-            if np.any(~np.isfinite(result)):
+
+        ref = self.ref_matrix.astype(np.result_type(X.dtype, np.float32), copy=False)
+        X_aligned = np.tensordot(ref, X, axes=([1], [1])).transpose(1, 0, 2)
+        if X_aligned.dtype != X.dtype:
+            X_aligned = X_aligned.astype(X.dtype, copy=False)
+        else:
+            X_aligned = np.ascontiguousarray(X_aligned)
+
+        non_finite = ~np.all(np.isfinite(X_aligned), axis=(1, 2))
+        if np.any(non_finite):
+            for i in np.flatnonzero(non_finite):
                 warnings.warn(f"Non-finite values in aligned sample {i}, using original")
-                X_aligned[i] = X[i]
-            else:
-                X_aligned[i] = result
-        
+            X_aligned[non_finite] = X[non_finite]
+
         return X_aligned
     
     def fit_transform(self, X):

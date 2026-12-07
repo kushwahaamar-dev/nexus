@@ -14,7 +14,12 @@ from typing import Dict, List, Tuple, Optional, Union
 from dataclasses import dataclass
 import torch
 from torch.utils.data import Dataset, DataLoader
-from sklearn.model_selection import train_test_split, StratifiedKFold
+from sklearn.model_selection import (
+    train_test_split,
+    StratifiedKFold,
+    GroupKFold,
+    GroupShuffleSplit,
+)
 
 
 @dataclass
@@ -307,6 +312,44 @@ class EEGDataset(Dataset):
         return x
 
 
+def split_train_val_indices(
+    X: np.ndarray,
+    y: np.ndarray,
+    val_split: float = 0.2,
+    n_folds: int = None,
+    fold_idx: int = 0,
+    participant_ids: Optional[np.ndarray] = None,
+    random_state: int = 42,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Compute train/val indices. When participant_ids is provided, splits strictly
+    by subject group to prevent cross-subject data leakage.
+    """
+    if participant_ids is not None:
+        pids = np.asarray(participant_ids)
+        if len(pids) != len(X):
+            raise ValueError("participant_ids length must match X length")
+        if n_folds is not None:
+            gkf = GroupKFold(n_splits=n_folds)
+            splits = list(gkf.split(X, y, groups=pids))
+            return splits[fold_idx]
+        gss = GroupShuffleSplit(n_splits=1, test_size=val_split, random_state=random_state)
+        return next(gss.split(X, y, groups=pids))
+
+    if n_folds is not None:
+        skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=random_state)
+        splits = list(skf.split(X, y))
+        return splits[fold_idx]
+
+    indices = np.arange(len(X))
+    return train_test_split(
+        indices,
+        test_size=val_split,
+        stratify=y,
+        random_state=random_state,
+    )
+
+
 def create_data_loaders(
     X: np.ndarray,
     y: np.ndarray,
@@ -316,7 +359,8 @@ def create_data_loaders(
     fold_idx: int = 0,
     transform=None,
     augmentor=None,
-    random_state: int = 42
+    random_state: int = 42,
+    participant_ids: Optional[np.ndarray] = None,
 ) -> Tuple[DataLoader, DataLoader]:
     """
     Create training and validation data loaders.
@@ -331,24 +375,20 @@ def create_data_loaders(
         transform: Preprocessing transform
         augmentor: Data augmentation
         random_state: Random seed
+        participant_ids: Optional subject IDs for leak-free subject-grouped splits
         
     Returns:
         train_loader, val_loader
     """
-    if n_folds is not None:
-        # Stratified K-Fold cross-validation
-        skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=random_state)
-        splits = list(skf.split(X, y))
-        train_idx, val_idx = splits[fold_idx]
-    else:
-        # Simple train-val split
-        indices = np.arange(len(X))
-        train_idx, val_idx = train_test_split(
-            indices,
-            test_size=val_split,
-            stratify=y,
-            random_state=random_state
-        )
+    train_idx, val_idx = split_train_val_indices(
+        X,
+        y,
+        val_split=val_split,
+        n_folds=n_folds,
+        fold_idx=fold_idx,
+        participant_ids=participant_ids,
+        random_state=random_state,
+    )
     
     X_train, y_train = X[train_idx], y[train_idx]
     X_val, y_val = X[val_idx], y[val_idx]

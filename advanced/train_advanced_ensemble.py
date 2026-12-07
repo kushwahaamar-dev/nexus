@@ -27,7 +27,7 @@ from sklearn.metrics import accuracy_score
 from sklearn.svm import SVC
 from sklearn.preprocessing import StandardScaler
 from scipy import signal
-from scipy.linalg import eigh, sqrtm, inv
+from scipy.linalg import eigh
 import warnings
 import time
 
@@ -39,48 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "primary"))
 from models.eegnet import EEGNet
 from models.deepconv import ShallowConvNet
 from models.advanced import ATCNet, MixNet
-
-# ============================================
-# EUCLIDEAN ALIGNMENT (Critical for cross-subject!)
-# ============================================
-
-class EuclideanAlignment:
-    """Euclidean Alignment for cross-subject EEG transfer."""
-    
-    def __init__(self, reg=1e-4):
-        self.reg = reg
-        self.ref_matrix = None
-    
-    def fit(self, X):
-        n_samples, n_channels, n_times = X.shape
-        covs = []
-        for i in range(n_samples):
-            cov = np.cov(X[i])
-            cov += self.reg * np.eye(n_channels)
-            covs.append(cov)
-        
-        mean_cov = np.mean(covs, axis=0)
-        
-        try:
-            # Eigendecomposition-based robust whitening
-            eigvals, eigvecs = np.linalg.eigh(mean_cov)
-            eigvals = np.clip(eigvals, self.reg, None)
-            D_inv_sqrt = np.diag(1.0 / np.sqrt(eigvals))
-            self.ref_matrix = eigvecs @ D_inv_sqrt @ eigvecs.T
-        except:
-            self.ref_matrix = np.eye(n_channels)
-        
-        return self
-    
-    def transform(self, X):
-        n_samples = X.shape[0]
-        X_aligned = np.zeros_like(X)
-        for i in range(n_samples):
-            X_aligned[i] = self.ref_matrix @ X[i]
-        return X_aligned
-    
-    def fit_transform(self, X):
-        return self.fit(X).transform(X)
+from utils.euclidean_alignment import EuclideanAlignmentFixed as EuclideanAlignment
 
 
 # ============================================
@@ -141,110 +100,64 @@ class CSPMultiClass:
 # Multi-Task Models
 # ============================================
 
-class MultiTaskEEGNet(nn.Module):
+class _MultiTaskBase(nn.Module):
+    """Shared two-head wrapper preserving backbone/limb_head/exec_head state_dict keys."""
+
+    def __init__(self, backbone, head_attr, n_channels, n_timepoints, n_limb, n_exec):
+        super().__init__()
+        self.backbone = backbone
+        setattr(self.backbone, head_attr, nn.Identity())
+        with torch.no_grad():
+            feat_size = self.backbone(torch.zeros(1, n_channels, n_timepoints)).shape[-1]
+        self.limb_head = nn.Linear(feat_size, n_limb)
+        self.exec_head = nn.Linear(feat_size, n_exec)
+
+    def forward(self, x):
+        if x.dim() == 4:
+            x = x.squeeze(1)
+        features = self.backbone(x)
+        return self.limb_head(features), self.exec_head(features)
+
+
+class MultiTaskEEGNet(_MultiTaskBase):
     """EEGNet with two heads for limb and execution classification."""
-    
-    def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, 
+
+    def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2,
                  F1=8, F2=16, D=2, dropout=0.5):
-        super().__init__()
-        
-        # Shared backbone
-        self.backbone = EEGNet(n_channels, n_timepoints, F2, F1, F2, D, dropout=dropout)
-        
-        # Get feature size
-        self.backbone.classifier = nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        
-        # Task-specific heads
-        self.limb_head = nn.Linear(feat_size, n_limb)
-        self.exec_head = nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
+        super().__init__(
+            EEGNet(n_channels, n_timepoints, F2, F1, F2, D, dropout=dropout),
+            'classifier', n_channels, n_timepoints, n_limb, n_exec,
+        )
 
 
-class MultiTaskShallowConvNet(nn.Module):
+class MultiTaskShallowConvNet(_MultiTaskBase):
     """ShallowConvNet with two heads for limb and execution classification."""
-    
+
     def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, dropout=0.5):
-        super().__init__()
-        
-        # Shared backbone
-        self.backbone = ShallowConvNet(n_channels, n_timepoints, 64, dropout=dropout)
-        
-        # Get feature size
-        self.backbone.classifier = nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        
-        # Task-specific heads
-        self.limb_head = nn.Linear(feat_size, n_limb)
-        self.exec_head = nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
+        super().__init__(
+            ShallowConvNet(n_channels, n_timepoints, 64, dropout=dropout),
+            'classifier', n_channels, n_timepoints, n_limb, n_exec,
+        )
 
 
-class MultiTaskATCNet(nn.Module):
+class MultiTaskATCNet(_MultiTaskBase):
     """ATCNet with two heads for limb and execution classification."""
-    
+
     def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, dropout=0.3):
-        super().__init__()
-        
-        # Shared backbone (reduced for speed)
-        self.backbone = ATCNet(n_channels, n_timepoints, 64, 
-                               n_windows=3, tcn_depth=2, dropout=dropout)
-        
-        # Get feature size
-        self.backbone.fc = nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        
-        # Task-specific heads
-        self.limb_head = nn.Linear(feat_size, n_limb)
-        self.exec_head = nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
+        super().__init__(
+            ATCNet(n_channels, n_timepoints, 64, n_windows=3, tcn_depth=2, dropout=dropout),
+            'fc', n_channels, n_timepoints, n_limb, n_exec,
+        )
 
 
-class MultiTaskMixNet(nn.Module):
+class MultiTaskMixNet(_MultiTaskBase):
     """MixNet with two heads for limb and execution classification."""
-    
+
     def __init__(self, n_channels=64, n_timepoints=656, n_limb=4, n_exec=2, dropout=0.3):
-        super().__init__()
-        
-        # Shared backbone
-        self.backbone = MixNet(n_channels, n_timepoints, 64, dropout=dropout)
-        
-        # Get feature size
-        self.backbone.fc = nn.Identity()
-        with torch.no_grad():
-            x = torch.zeros(1, n_channels, n_timepoints)
-            feat_size = self.backbone(x).shape[-1]
-        
-        # Task-specific heads
-        self.limb_head = nn.Linear(feat_size, n_limb)
-        self.exec_head = nn.Linear(feat_size, n_exec)
-    
-    def forward(self, x):
-        if x.dim() == 4:
-            x = x.squeeze(1)
-        features = self.backbone(x)
-        return self.limb_head(features), self.exec_head(features)
+        super().__init__(
+            MixNet(n_channels, n_timepoints, 64, dropout=dropout),
+            'fc', n_channels, n_timepoints, n_limb, n_exec,
+        )
 
 
 # ============================================
