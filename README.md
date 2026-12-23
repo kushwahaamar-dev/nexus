@@ -234,6 +234,8 @@ You can see the mu rhythm suppression during motor imagery, which is the classic
 
 Random chance is 25%, so 76.66% is about **3x better than guessing**.
 
+**What this score does and doesn't show:** I validated on a random 85/15 split of trials, so the same people appear in both training and validation. To see how much that helps, I later compared split types on the public PhysioNet EEGMMIDB recordings. With CSP + SVM, the mixed split scored 45.3% and holding out whole subjects scored 33.3%, a 12-point gap. Expect lower accuracy on new people. Code: `primary/leakage_diagnostic.py`, results: `primary/leakage_results/`.
+
 ### Advanced Challenge
 
 | Model | Combined Score |

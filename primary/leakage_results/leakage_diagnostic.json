@@ -1,0 +1,168 @@
+{
+  "dataset": "PhysioNet EEGMMIDB real-movement 4-class (runs 3,5,7,9,11,13)",
+  "license": "ODC-BY 1.0",
+  "note": "Run on public PhysioNet data, not the competition data. Do not compare absolute accuracy to 76.66%. The leaked-vs-grouped delta is the result.",
+  "n_trials": 9672,
+  "n_subjects": 109,
+  "n_channels": 64,
+  "n_times": 656,
+  "class_counts": {
+    "left_hand": 2429,
+    "right_hand": 2416,
+    "both_hands": 2399,
+    "both_feet": 2428
+  },
+  "claimed_validation_acc": 0.7666,
+  "csp_svm": {
+    "leaked_no_ea": {
+      "acc": 0.456237077877326,
+      "balanced_acc": 0.4562056630238448,
+      "n_train": 8221,
+      "n_val": 1451,
+      "subject_overlap": 109
+    },
+    "leaked_global_ea": {
+      "acc": 0.4527911784975879,
+      "balanced_acc": 0.4527372248963158,
+      "n_train": 8221,
+      "n_val": 1451,
+      "subject_overlap": 109
+    },
+    "grouped_no_ea": {
+      "acc_mean": 0.3322172385327525,
+      "acc_std": 0.008324571307303458,
+      "balanced_acc_mean": 0.33201448461053884,
+      "balanced_acc_std": 0.008576331997184515,
+      "folds": [
+        {
+          "acc": 0.33930399181166837,
+          "balanced_acc": 0.3394487539496979,
+          "n_train": 7718,
+          "n_val": 1954,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.3363443145589798,
+          "balanced_acc": 0.3365081284433052,
+          "n_train": 7790,
+          "n_val": 1882,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.3259526261585994,
+          "balanced_acc": 0.3248480326546976,
+          "n_train": 7730,
+          "n_val": 1942,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.32084188911704314,
+          "balanced_acc": 0.32080032611437526,
+          "n_train": 7724,
+          "n_val": 1948,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.3386433710174717,
+          "balanced_acc": 0.3384671818906183,
+          "n_train": 7726,
+          "n_val": 1946,
+          "subject_overlap": 0
+        }
+      ]
+    },
+    "grouped_per_subject_ea": {
+      "acc_mean": 0.33302630726068805,
+      "acc_std": 0.008349696514080787,
+      "balanced_acc_mean": 0.3328179487920987,
+      "balanced_acc_std": 0.00851946190966862,
+      "folds": [
+        {
+          "acc": 0.3398157625383828,
+          "balanced_acc": 0.3399757774175509,
+          "n_train": 7718,
+          "n_val": 1954,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.33421891604675874,
+          "balanced_acc": 0.3343950550700767,
+          "n_train": 7790,
+          "n_val": 1882,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.3290422245108136,
+          "balanced_acc": 0.32787493381801414,
+          "n_train": 7730,
+          "n_val": 1942,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.32084188911704314,
+          "balanced_acc": 0.32079824385166483,
+          "n_train": 7724,
+          "n_val": 1948,
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.34121274409044194,
+          "balanced_acc": 0.3410457338031866,
+          "n_train": 7726,
+          "n_val": 1946,
+          "subject_overlap": 0
+        }
+      ]
+    },
+    "seconds": 319.7,
+    "delta_leaked_minus_grouped": 0.11976487123689983
+  },
+  "eegnet": {
+    "leaked_global_ea": {
+      "acc": 0.2742935906271537,
+      "balanced_acc": 0.27429622145531235,
+      "best_val_acc": 0.27429360151290894,
+      "n_train": 8221,
+      "n_val": 1451,
+      "device": "mps",
+      "subject_overlap": 109
+    },
+    "grouped_per_subject_ea": {
+      "acc_mean": 0.2655802822051215,
+      "acc_std": 0.004750953209703127,
+      "balanced_acc_mean": 0.264527131924681,
+      "balanced_acc_std": 0.004941626452745277,
+      "folds": [
+        {
+          "acc": 0.2611683848797251,
+          "balanced_acc": 0.2593288238526104,
+          "best_val_acc": 0.26116839051246643,
+          "n_train": 6471,
+          "n_val": 3201,
+          "device": "mps",
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.2649625935162095,
+          "balanced_acc": 0.26508842755313344,
+          "best_val_acc": 0.2649625837802887,
+          "n_train": 6464,
+          "n_val": 3208,
+          "device": "mps",
+          "subject_overlap": 0
+        },
+        {
+          "acc": 0.27060986821942995,
+          "balanced_acc": 0.26916414436829916,
+          "best_val_acc": 0.27060985565185547,
+          "n_train": 6409,
+          "n_val": 3263,
+          "device": "mps",
+          "subject_overlap": 0
+        }
+      ]
+    },
+    "seconds": 406.0,
+    "delta_leaked_minus_grouped": 0.008713308422032218
+  }
+}
