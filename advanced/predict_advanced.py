@@ -7,13 +7,11 @@ import sys
 from pathlib import Path
 import numpy as np
 import torch
-import torch.nn.functional as F
-from torch.utils.data import DataLoader, TensorDataset
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "primary"))
 
-from utils.data_loader import EEGDataLoader, LabelEncoder
+from utils.data_loader import LabelEncoder
 from utils.preprocessing import EEGPreprocessor
 from train_challenge import MultiTaskEEGNet
 from common import get_data_root, ensure_exists
@@ -32,7 +30,6 @@ def main() -> None:
             f"Missing checkpoint: {ckpt_path}. Run train_advanced.py first."
         )
 
-    loader = EEGDataLoader(data_root, task="challenge", load_baseline=False)
     label_encoder = LabelEncoder(task="challenge")
 
     # Preprocessor

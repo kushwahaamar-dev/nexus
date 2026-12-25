@@ -11,7 +11,6 @@ Fixes:
 Target: 80%+ 
 """
 
-import os
 import numpy as np
 import torch
 import torch.nn as nn
@@ -32,9 +31,7 @@ from models.deepconv import ShallowConvNet
 from models.ctnet import CTNet
 from models.advanced import ATCNet, EEGConformer, STGNN, MixNet
 
-# ============================================
 # FIXED CSP with regularization
-# ============================================
 
 class CSPFixed:
     """CSP with proper regularization to avoid numerical issues."""
@@ -82,9 +79,7 @@ class CSPFixed:
             features.append(np.log(var))
         return np.concatenate(features, axis=1)
 
-# ============================================
 # Training with better settings
-# ============================================
 
 def augment_batch(X, y):
     X_aug = X.clone()
@@ -128,8 +123,6 @@ def train_model(model, train_loader, val_loader, device, epochs, name, lr=1e-3):
         scheduler.step()
         
         model.eval()
-        correct = sum((model(bx.to(device)).argmax(1) == by.to(device)).sum().item() 
-                      for bx, by in val_loader if True)
         with torch.no_grad():
             correct = sum((model(bx.to(device)).argmax(1) == by.to(device)).sum().item() 
                           for bx, by in val_loader)
@@ -163,7 +156,6 @@ def main():
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
     print(f"Device: {device}")
     
-    # Load data
     print("\nLoading data...")
     data_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training")
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
@@ -188,25 +180,19 @@ def main():
     
     X_filtered = bandpass(X_raw, 4, 40)
     
-    # ============================================
     # EUCLIDEAN ALIGNMENT (Key for cross-subject!)
-    # ============================================
     print("Applying Euclidean Alignment...")
     ea = EuclideanAlignment(reg=1e-5)
     X_aligned = ea.fit_transform(X_filtered).astype(np.float32)
     print("  Alignment complete!")
     
-    # Normalize
     def norm(X):
         return (X - X.mean(axis=2, keepdims=True)) / (X.std(axis=2, keepdims=True) + 1e-8)
     
     X_norm = norm(X_raw)
-    X_filt_norm = norm(X_filtered)
     X_aligned_norm = norm(X_aligned)
     
-    # Split
     X_train, X_val, y_train, y_val = train_test_split(X_norm, y, test_size=0.15, stratify=y, random_state=42)
-    X_train_f, X_val_f, _, _ = train_test_split(X_filt_norm, y, test_size=0.15, stratify=y, random_state=42)
     X_train_ea, X_val_ea, _, _ = train_test_split(X_aligned_norm, y, test_size=0.15, stratify=y, random_state=42)
     
     print(f"Train: {len(X_train)}, Val: {len(X_val)}")
@@ -217,16 +203,12 @@ def main():
     
     train_loader = DataLoader(TensorDataset(torch.FloatTensor(X_train), torch.LongTensor(y_train)), batch_size=32, shuffle=True)
     val_loader = DataLoader(TensorDataset(torch.FloatTensor(X_val), torch.LongTensor(y_val)), batch_size=32)
-    train_loader_f = DataLoader(TensorDataset(torch.FloatTensor(X_train_f), torch.LongTensor(y_train)), batch_size=32, shuffle=True)
-    val_loader_f = DataLoader(TensorDataset(torch.FloatTensor(X_val_f), torch.LongTensor(y_val)), batch_size=32)
     
     Path("checkpoints").mkdir(exist_ok=True)
     results = {}
     models_all = []
     
-    # ============================================
     # LOAD EXISTING BEST MODELS
-    # ============================================
     print("\n=== Loading Best Existing Models ===")
     
     existing = [
@@ -248,9 +230,7 @@ def main():
             results[name] = acc
             models_all.append((name, model, val_loader))
     
-    # ============================================
     # FIXED CSP + SVM (with Euclidean Alignment!)
-    # ============================================
     print("\n=== CSP + SVM (with Euclidean Alignment) ===")
     from sklearn.svm import SVC
     from sklearn.ensemble import RandomForestClassifier
@@ -285,37 +265,29 @@ def main():
     print(f"  CSP+RF: {rf_acc:.2f}%")
     results['CSP+RF'] = rf_acc
     
-    # ============================================
     # TRAIN NEW MODELS (with Euclidean Alignment!)
-    # ============================================
     
-    # STGNN with EA
     stgnn = STGNN(n_channels=64, n_timepoints=656, n_classes=4)
     m_stgnn, acc_stgnn = train_model(stgnn, train_loader_ea, val_loader_ea, device, epochs=60, name="STGNN-EA")
     results['STGNN-EA'] = acc_stgnn
     models_all.append(('STGNN-EA', m_stgnn, val_loader_ea))
     
-    # MixNet with EA
     mixnet = MixNet(n_channels=64, n_timepoints=656, n_classes=4)
     m_mix, acc_mix = train_model(mixnet, train_loader_ea, val_loader_ea, device, epochs=60, name="MixNet-EA")
     results['MixNet-EA'] = acc_mix
     models_all.append(('MixNet-EA', m_mix, val_loader_ea))
     
-    # ShallowConvNet with EA (retrain best model with EA)
     shallow_ea = ShallowConvNet(n_channels=64, n_timepoints=656, n_classes=4)
     m_shallow_ea, acc_shallow_ea = train_model(shallow_ea, train_loader_ea, val_loader_ea, device, epochs=60, name="ShallowConvNet-EA")
     results['ShallowConvNet-EA'] = acc_shallow_ea
     models_all.append(('ShallowConvNet-EA', m_shallow_ea, val_loader_ea))
     
-    # EEGConformer with EA
     conformer = EEGConformer(n_channels=64, n_timepoints=656, n_classes=4, depth=4, dropout=0.3)
     m_conf, acc_conf = train_model(conformer, train_loader_ea, val_loader_ea, device, epochs=60, name="EEGConformer-EA", lr=5e-4)
     results['EEGConformer-EA'] = acc_conf
     models_all.append(('EEGConformer-EA', m_conf, val_loader_ea))
     
-    # ============================================
     # MEGA ENSEMBLE
-    # ============================================
     print("\n=== Optimizing Mega Ensemble ===")
     
     all_probs = []
@@ -348,9 +320,7 @@ def main():
     print(f"  MEGA ENSEMBLE: {100*best_acc:.2f}%")
     results['MEGA ENSEMBLE'] = best_acc * 100
     
-    # ============================================
     # FINAL RESULTS
-    # ============================================
     print("\n" + "=" * 60)
     print("  FINAL RESULTS")
     print("=" * 60)

@@ -49,46 +49,19 @@ def main():
     if not eval_dir.exists():
         eval_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Challenge_Dataset/Evaluation_Challenge")
     
-    train_dir = Path("/Users/amar/Codes/Neurotrack/NEXUS/[Public] Dataset + Challenge Statement/Dataset/Challenge_Dataset/Training_Challenge")
-    if not train_dir.exists():
-        train_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Challenge_Dataset/Training_Challenge")
-    
     pred_dir = Path(__file__).resolve().parent / "predictions"
     pred_dir.mkdir(exist_ok=True)
     
-    # Label mappings
     limb_map_inv = {0: 'left_hand', 1: 'right_hand', 2: 'both_hands', 3: 'both_feet'}
     exec_map_inv = {0: 'real', 1: 'imagined'}
     
-    # ============================================
-    # Load training data for preprocessing reference
-    # ============================================
-    print("\nLoading training data for reference...")
-    X_train_list = []
-    for x_file in sorted(train_dir.glob("X_train_challenge_*.npy")):
-        X_train_list.append(np.load(x_file))
-    X_train = np.concatenate(X_train_list).astype(np.float32)
-    
-    # Filter
     b, a = signal.butter(4, [4, 40], btype='band', fs=160)
-    X_train_f = signal.filtfilt(b, a, X_train, axis=-1).astype(np.float32)
-    
-    # Load EA matrix
     ea_matrix = np.load(ckpt_dir / "ea_matrix.npy")
     
-    # Apply EA to training to get normalization stats
-    X_train_ea = np.array([ea_matrix @ x for x in X_train_f])
-    
-    # ============================================
-    # Load ensemble config
-    # ============================================
     ensemble_config = np.load(ckpt_dir / "adv_ensemble_config.npy", allow_pickle=True).item()
     weights = ensemble_config['weights']
     print(f"Loaded ensemble config: score={ensemble_config['combined_score']:.4f}")
     
-    # ============================================
-    # Load models
-    # ============================================
     print("\nLoading models...")
     
     model_configs = [
@@ -105,9 +78,7 @@ def main():
     loaded_models = {}
     for model_class, ckpt_name in model_configs:
         ckpt_path = ckpt_dir / f"{ckpt_name}.pt"
-        weight_key = ckpt_name.replace('_', '-').replace('s42', 's42').replace('s123', 's123')
         
-        # Find matching weight key
         matching_key = None
         for k in weights.keys():
             if k.lower().replace('-', '_') == ckpt_name.lower():
@@ -124,9 +95,6 @@ def main():
             except Exception as e:
                 print(f"  Failed to load {ckpt_name}: {e}")
     
-    # ============================================
-    # Load CSP models
-    # ============================================
     csp_limb_data = np.load(ckpt_dir / "csp_limb.npy", allow_pickle=True).item()
     csp_exec_data = np.load(ckpt_dir / "csp_exec.npy", allow_pickle=True).item()
     
@@ -141,9 +109,6 @@ def main():
     csp_weight = weights.get('CSP+SVM', 0.15)
     print(f"  Loaded CSP+SVM (weight={csp_weight:.3f})")
     
-    # ============================================
-    # Generate predictions for evaluation data
-    # ============================================
     print("\nGenerating predictions...")
     
     total_preds = 0
@@ -151,12 +116,10 @@ def main():
     for x_file in sorted(eval_dir.glob("X_eval_challenge_*.npy")):
         pid = x_file.stem.replace("X_eval_challenge_", "")
         
-        # Load and preprocess
         X_eval = np.load(x_file).astype(np.float32)
         X_eval_f = signal.filtfilt(b, a, X_eval, axis=-1).astype(np.float32)
         X_eval_ea = np.array([ea_matrix @ x for x in X_eval_f])
         
-        # Normalize
         X_eval_norm = (X_eval_ea - X_eval_ea.mean(axis=2, keepdims=True)) / (X_eval_ea.std(axis=2, keepdims=True) + 1e-8)
         
         n_samples = X_eval.shape[0]
@@ -164,7 +127,6 @@ def main():
         exec_probs = np.zeros((n_samples, 2))
         total_weight = 0.0
         
-        # Neural network predictions
         X_t = torch.FloatTensor(X_eval_norm).to(device)
         
         with torch.no_grad():
@@ -174,7 +136,6 @@ def main():
                 exec_probs += weight * F.softmax(exec_logits, dim=1).cpu().numpy()
                 total_weight += weight
         
-        # CSP predictions
         X_csp_limb = scaler_limb.transform(csp_limb.transform(X_eval_norm))
         X_csp_exec = scaler_exec.transform(csp_exec.transform(X_eval_norm))
         
@@ -182,15 +143,12 @@ def main():
         exec_probs += csp_weight * svm_exec.predict_proba(X_csp_exec)
         total_weight += csp_weight
         
-        # Normalize
         limb_probs /= total_weight
         exec_probs /= total_weight
         
-        # Get predictions
         limb_preds = np.argmax(limb_probs, axis=1)
         exec_preds = np.argmax(exec_probs, axis=1)
         
-        # Convert to string labels and combine
         preds_combined = np.array([
             [limb_map_inv[l], exec_map_inv[e]] 
             for l, e in zip(limb_preds, exec_preds)
@@ -201,9 +159,6 @@ def main():
         total_preds += n_samples
         print(f"  Subject {pid}: {n_samples} predictions")
     
-    # ============================================
-    # Create submission zip
-    # ============================================
     zip_path = pred_dir / "submission_challenge.zip"
     with zipfile.ZipFile(zip_path, 'w') as zf:
         for f in sorted(pred_dir.glob("y_pred_challenge_*.npy")):

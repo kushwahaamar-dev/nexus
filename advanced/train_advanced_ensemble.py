@@ -14,7 +14,6 @@ Uses the same ensemble approach as primary challenge:
 - Optimized ensemble weights
 """
 
-import os
 import sys
 import numpy as np
 import torch
@@ -42,9 +41,7 @@ from models.advanced import ATCNet, MixNet
 from utils.euclidean_alignment import EuclideanAlignmentFixed as EuclideanAlignment
 
 
-# ============================================
 # CSP Implementation for Multi-class
-# ============================================
 
 class CSPMultiClass:
     """CSP for multi-class classification with proper regularization."""
@@ -96,9 +93,7 @@ class CSPMultiClass:
         return self.fit(X, y).transform(X)
 
 
-# ============================================
 # Multi-Task Models
-# ============================================
 
 class _MultiTaskBase(nn.Module):
     """Shared two-head wrapper preserving backbone/limb_head/exec_head state_dict keys."""
@@ -160,9 +155,7 @@ class MultiTaskMixNet(_MultiTaskBase):
         )
 
 
-# ============================================
 # Training Utilities
-# ============================================
 
 def augment_batch(X, y_limb, y_exec):
     """Data augmentation for EEG."""
@@ -215,7 +208,6 @@ def train_model(model, train_loader, val_loader, device, epochs, name, lr=1e-3, 
         
         scheduler.step()
         
-        # Validation
         model.eval()
         limb_preds, limb_true = [], []
         exec_preds, exec_true = [], []
@@ -265,9 +257,7 @@ def main():
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
     print(f"Device: {device}")
     
-    # ============================================
     # Load Challenge Data (with execution labels)
-    # ============================================
     print("\nLoading challenge data...")
     
     # Use Challenge_Dataset for advanced challenge (has both limb AND execution_type)
@@ -307,16 +297,13 @@ def main():
     print(f"Limb classes: {np.bincount(y_limb)}")
     print(f"Exec classes: {np.bincount(y_exec)}")
     
-    # ============================================
     # Preprocessing
-    # ============================================
     print("\nPreprocessing...")
     
     # Bandpass filter (4-40 Hz)
     b, a = signal.butter(4, [4, 40], btype='band', fs=160)
     X_filtered = signal.filtfilt(b, a, X_raw, axis=-1).astype(np.float32)
     
-    # Euclidean Alignment
     print("Applying Euclidean Alignment...")
     ea = EuclideanAlignment(reg=1e-4)
     X_aligned = ea.fit_transform(X_filtered).astype(np.float32)
@@ -335,7 +322,6 @@ def main():
     
     print(f"Train: {len(X_train)}, Val: {len(X_val)}")
     
-    # DataLoaders
     train_ds = TensorDataset(
         torch.FloatTensor(X_train),
         torch.LongTensor(y_limb_train),
@@ -352,9 +338,7 @@ def main():
     
     Path("checkpoints").mkdir(exist_ok=True)
     
-    # ============================================
     # Train Models (4 archs × 2 seeds = 8 models)
-    # ============================================
     all_models = []
     results = {}
     
@@ -376,12 +360,9 @@ def main():
             all_models.append((model_name, trained_model))
             results[model_name] = score
     
-    # ============================================
     # CSP + SVM for both tasks
-    # ============================================
     print("\n=== CSP + SVM ===")
     
-    # Limb CSP + SVM
     csp_limb = CSPMultiClass(n_components=8, reg=1e-4)
     X_train_csp_limb = csp_limb.fit_transform(X_train, y_limb_train)
     X_val_csp_limb = csp_limb.transform(X_val)
@@ -413,12 +394,9 @@ def main():
     print(f"  CSP+SVM Combined: {csp_score:.4f}")
     results['CSP+SVM'] = csp_score
     
-    # ============================================
     # Ensemble Optimization
-    # ============================================
     print("\n=== Optimizing Ensemble ===")
     
-    # Collect predictions from all models
     limb_probs_list = []
     exec_probs_list = []
     model_names = []
@@ -467,7 +445,6 @@ def main():
         if w > 0.03:
             print(f"  {name}: {w:.3f}")
     
-    # Final ensemble predictions
     limb_ensemble = sum(w * p for w, p in zip(best_weights, limb_probs_list))
     exec_ensemble = sum(w * p for w, p in zip(best_weights, exec_probs_list))
     
@@ -480,9 +457,7 @@ def main():
     
     results['ENSEMBLE'] = final_score
     
-    # ============================================
     # Save ensemble config
-    # ============================================
     ensemble_config = {
         'weights': dict(zip(model_names, best_weights.tolist())),
         'limb_acc': final_limb_acc,
@@ -497,9 +472,7 @@ def main():
     np.save('checkpoints/csp_exec.npy', {'csp': csp_exec, 'scaler': scaler_exec, 'svm': svm_exec}, allow_pickle=True)
     np.save('checkpoints/ea_matrix.npy', ea.ref_matrix)
     
-    # ============================================
     # Results
-    # ============================================
     elapsed = time.time() - start_time
     
     print("\n" + "=" * 60)

@@ -74,8 +74,7 @@ class EEGNet(nn.Module):
         F2: int = 16,
         D: int = 2,
         kernel_length: int = 64,
-        dropout: float = 0.5,
-        sampling_rate: int = 160
+        dropout: float = 0.5
     ):
         """
         Args:
@@ -87,7 +86,6 @@ class EEGNet(nn.Module):
             D: Depth multiplier for depthwise conv
             kernel_length: Length of temporal convolution kernel
             dropout: Dropout probability
-            sampling_rate: EEG sampling rate (for kernel size calculation)
         """
         super().__init__()
         
@@ -95,8 +93,6 @@ class EEGNet(nn.Module):
         self.n_timepoints = n_timepoints
         self.n_classes = n_classes
         
-        # Calculate kernel sizes based on sampling rate
-        # Half the sampling rate captures 2Hz resolution
         self.kernel1 = kernel_length  # ~64 for 160Hz, covers ~0.4s
         self.kernel2 = 16  # Separable conv kernel
         
@@ -134,7 +130,6 @@ class EEGNet(nn.Module):
             groups=F1 * D,
             bias=False
         )
-        # Pointwise
         self.separable_pointwise = nn.Conv2d(
             in_channels=F1 * D,
             out_channels=F2,
@@ -145,7 +140,6 @@ class EEGNet(nn.Module):
         self.pool2 = nn.AvgPool2d(kernel_size=(1, 8))
         self.dropout2 = nn.Dropout(dropout)
         
-        # Classifier
         # Calculate feature size after convolutions and pooling
         feature_size = self._get_feature_size()
         self.classifier = LinearWithConstraint(
@@ -162,8 +156,6 @@ class EEGNet(nn.Module):
             return x.numel()
     
     def _forward_features(self, x: torch.Tensor) -> torch.Tensor:
-        """Forward pass through feature extraction layers."""
-        # Block 1
         x = self.temporal_conv(x)
         x = self.bn1(x)
         x = self.spatial_conv(x)
@@ -172,7 +164,6 @@ class EEGNet(nn.Module):
         x = self.pool1(x)
         x = self.dropout1(x)
         
-        # Block 2
         x = self.separable_depthwise(x)
         x = self.separable_pointwise(x)
         x = self.bn3(x)
@@ -193,14 +184,11 @@ class EEGNet(nn.Module):
         Returns:
             Logits, shape (batch, n_classes)
         """
-        # Add channel dimension if needed
         if x.dim() == 3:
             x = x.unsqueeze(1)  # (batch, 1, channels, timepoints)
         
-        # Feature extraction
         x = self._forward_features(x)
         
-        # Flatten and classify
         x = x.flatten(start_dim=1)
         x = self.classifier(x)
         
@@ -217,66 +205,6 @@ class EEGNet(nn.Module):
         
         x = self._forward_features(x)
         return x.flatten(start_dim=1)
-
-
-class EEGNetv4(nn.Module):
-    """
-    EEGNet-4: Optimized version with 4 temporal filter banks.
-    
-    Smaller model suitable for limited training data.
-    """
-    
-    def __init__(
-        self,
-        n_channels: int = 64,
-        n_timepoints: int = 656,
-        n_classes: int = 4,
-        dropout: float = 0.5
-    ):
-        super().__init__()
-        self.model = EEGNet(
-            n_channels=n_channels,
-            n_timepoints=n_timepoints,
-            n_classes=n_classes,
-            F1=4,
-            F2=8,
-            D=2,
-            kernel_length=64,
-            dropout=dropout
-        )
-    
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.model(x)
-
-
-class EEGNetv8(nn.Module):
-    """
-    EEGNet-8: Standard version with 8 temporal filter banks.
-    
-    Good balance between capacity and generalization.
-    """
-    
-    def __init__(
-        self,
-        n_channels: int = 64,
-        n_timepoints: int = 656,
-        n_classes: int = 4,
-        dropout: float = 0.5
-    ):
-        super().__init__()
-        self.model = EEGNet(
-            n_channels=n_channels,
-            n_timepoints=n_timepoints,
-            n_classes=n_classes,
-            F1=8,
-            F2=16,
-            D=2,
-            kernel_length=64,
-            dropout=dropout
-        )
-    
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.model(x)
 
 
 class EEGNetAttention(nn.Module):
@@ -314,13 +242,11 @@ class EEGNetAttention(nn.Module):
         self.pool1 = nn.AvgPool2d((1, 4))
         self.dropout1 = nn.Dropout(dropout)
         
-        # Separable conv
         self.sep_depthwise = nn.Conv2d(F1 * D, F1 * D, (1, 16), padding=(0, 8), groups=F1 * D, bias=False)
         self.sep_pointwise = nn.Conv2d(F1 * D, F2, (1, 1), bias=False)
         self.bn3 = nn.BatchNorm2d(F2)
         self.pool2 = nn.AvgPool2d((1, 8))
         
-        # Self-attention
         self.attention = nn.MultiheadAttention(
             embed_dim=F2,
             num_heads=n_heads,
@@ -342,7 +268,6 @@ class EEGNetAttention(nn.Module):
             return x.numel()
     
     def _forward_features(self, x: torch.Tensor) -> torch.Tensor:
-        # Conv blocks
         x = F.elu(self.bn1(self.temporal_conv(x)))
         x = F.elu(self.bn2(self.spatial_conv(x)))
         x = self.dropout1(self.pool1(x))
@@ -377,7 +302,6 @@ class EEGNetAttention(nn.Module):
 
 
 if __name__ == '__main__':
-    # Test models
     print("Testing EEGNet models...")
     
     batch_size = 16
@@ -387,7 +311,6 @@ if __name__ == '__main__':
     
     x = torch.randn(batch_size, n_channels, n_timepoints)
     
-    # Test EEGNet
     model = EEGNet(n_channels=n_channels, n_timepoints=n_timepoints, n_classes=n_classes)
     out = model(x)
     print(f"EEGNet output shape: {out.shape}")

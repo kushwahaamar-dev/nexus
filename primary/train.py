@@ -13,25 +13,23 @@ Usage:
 import os
 import sys
 import argparse
-import yaml
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts, OneCycleLR
+from torch.optim.lr_scheduler import OneCycleLR
 from pathlib import Path
 from datetime import datetime
-from tqdm import tqdm
 from sklearn.model_selection import StratifiedKFold
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+from sklearn.metrics import accuracy_score
 import warnings
 warnings.filterwarnings('ignore')
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent))
 
-from utils.data_loader import EEGDataLoader, EEGDataset, LabelEncoder
-from utils.preprocessing import EEGPreprocessor, BandExtractor
+from utils.data_loader import EEGDataLoader, EEGDataset
+from utils.preprocessing import EEGPreprocessor
 from utils.augmentation import EEGAugmentor, MixupAugmentor
 from utils.features import CSPExtractor, FrequencyFeatureExtractor, HjorthParameterExtractor
 
@@ -47,12 +45,6 @@ def set_seed(seed: int = 42):
     torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
-
-
-def load_config(config_path: str) -> dict:
-    """Load configuration from YAML file."""
-    with open(config_path, 'r') as f:
-        return yaml.safe_load(f)
 
 
 class Trainer:
@@ -199,13 +191,10 @@ class Trainer:
         best_model_state = None
         
         for epoch in range(epochs):
-            # Train
             train_loss, train_acc = self.train_epoch(train_loader, scheduler)
             
-            # Validate
             val_loss, val_acc, preds, labels = self.validate(val_loader)
             
-            # Record history
             history['train_loss'].append(train_loss)
             history['train_acc'].append(train_acc)
             history['val_loss'].append(val_loss)
@@ -246,26 +235,21 @@ def train_csp_models(X_train, y_train, X_val, y_val):
     
     print("\n--- Training CSP + Traditional ML Models ---")
     
-    # Extract CSP features
     csp = CSPExtractor(n_components=8)
     X_train_csp = csp.fit_transform(X_train, y_train)
     X_val_csp = csp.transform(X_val)
     
-    # Extract frequency features
     freq_ext = FrequencyFeatureExtractor()
     X_train_freq = freq_ext.fit_transform(X_train)
     X_val_freq = freq_ext.transform(X_val)
     
-    # Extract Hjorth parameters
     hjorth_ext = HjorthParameterExtractor()
     X_train_hjorth = hjorth_ext.fit_transform(X_train)
     X_val_hjorth = hjorth_ext.transform(X_val)
     
-    # Combine features
     X_train_combined = np.hstack([X_train_csp, X_train_freq, X_train_hjorth])
     X_val_combined = np.hstack([X_val_csp, X_val_freq, X_val_hjorth])
     
-    # Normalize
     from sklearn.preprocessing import StandardScaler
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train_combined)
@@ -273,7 +257,6 @@ def train_csp_models(X_train, y_train, X_val, y_val):
     
     models = {}
     
-    # SVM
     print("Training SVM...")
     svm = SVC(kernel='rbf', C=10, gamma='scale', probability=True)
     svm.fit(X_train_scaled, y_train)
@@ -281,7 +264,6 @@ def train_csp_models(X_train, y_train, X_val, y_val):
     models['svm'] = (svm, svm_acc)
     print(f"SVM Validation Accuracy: {svm_acc*100:.2f}%")
     
-    # Random Forest
     print("Training Random Forest...")
     rf = RandomForestClassifier(n_estimators=300, max_depth=15, random_state=42, n_jobs=-1)
     rf.fit(X_train_scaled, y_train)
@@ -289,7 +271,6 @@ def train_csp_models(X_train, y_train, X_val, y_val):
     models['rf'] = (rf, rf_acc)
     print(f"RF Validation Accuracy: {rf_acc*100:.2f}%")
     
-    # XGBoost
     print("Training XGBoost...")
     xgb_model = xgb.XGBClassifier(
         n_estimators=300,
@@ -391,7 +372,6 @@ def cross_validate(
         (EEGResNet, 'EEGResNet'),
     ]
     
-    # Store results
     fold_results = {name: [] for _, name in deep_models}
     fold_results['CSP-SVM'] = []
     fold_results['CSP-RF'] = []
@@ -408,12 +388,10 @@ def cross_validate(
         X_train, X_val = X[train_idx], X[val_idx]
         y_train, y_val = y[train_idx], y[val_idx]
         
-        # Preprocess
         preprocessor = EEGPreprocessor()
         X_train_processed = preprocessor.process(X_train)
         X_val_processed = preprocessor.process(X_val)
         
-        # Create data loaders
         augmentor = EEGAugmentor(noise_std=0.1, time_shift_max=20)
         train_dataset = EEGDataset(X_train_processed, y_train, augmentor=augmentor)
         val_dataset = EEGDataset(X_val_processed, y_val)
@@ -427,7 +405,6 @@ def cross_validate(
         
         fold_models = []
         
-        # Train deep models
         for model_class, model_name in deep_models:
             try:
                 model, acc, _ = train_deep_model(
@@ -448,7 +425,6 @@ def cross_validate(
                 print(f"Error training {model_name}: {e}")
                 fold_results[model_name].append(0)
         
-        # Train CSP models
         try:
             csp_models, csp, freq_ext, hjorth_ext, scaler = train_csp_models(
                 X_train_processed, y_train, X_val_processed, y_val
@@ -478,7 +454,6 @@ def cross_validate(
         
         all_models.append(fold_models)
     
-    # Print summary
     print(f"\n{'='*60}")
     print("CROSS-VALIDATION SUMMARY")
     print(f"{'='*60}")
@@ -503,10 +478,8 @@ def main():
     parser.add_argument('--no-cv', action='store_true', help='Skip cross-validation')
     args = parser.parse_args()
     
-    # Set seed
     set_seed(args.seed)
     
-    # Determine device
     if args.device == 'auto':
         if torch.cuda.is_available():
             device = 'cuda'
@@ -519,16 +492,13 @@ def main():
     
     print(f"Using device: {device}")
     
-    # Paths
     project_root = Path(__file__).parent
     data_root = project_root.parent / '[Public] Dataset + Challenge Statement' / 'Dataset'
     
-    # Create output directories
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     checkpoint_dir = project_root / 'checkpoints' / timestamp
     os.makedirs(checkpoint_dir, exist_ok=True)
     
-    # Load data
     print(f"\n{'='*60}")
     print(f"Loading data for {args.task} task...")
     print(f"{'='*60}")
@@ -558,11 +528,9 @@ def main():
     print("Training final models on full dataset...")
     print(f"{'='*60}")
     
-    # Preprocess all data
     preprocessor = EEGPreprocessor()
     X_processed = preprocessor.process(X)
     
-    # Split for final validation
     from sklearn.model_selection import train_test_split
     X_train, X_val, y_train, y_val = train_test_split(
         X_processed, y, test_size=0.15, stratify=y, random_state=args.seed

@@ -13,39 +13,7 @@ by leveraging both CNN efficiency and Transformer expressiveness.
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import math
 from typing import Optional, Tuple
-
-
-class PositionalEncoding(nn.Module):
-    """
-    Sinusoidal positional encoding for transformer.
-    
-    Injects position information into the sequence embeddings.
-    """
-    
-    def __init__(self, d_model: int, max_len: int = 5000, dropout: float = 0.1):
-        super().__init__()
-        self.dropout = nn.Dropout(p=dropout)
-        
-        # Create positional encoding matrix
-        pe = torch.zeros(max_len, d_model)
-        position = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
-        div_term = torch.exp(torch.arange(0, d_model, 2).float() * (-math.log(10000.0) / d_model))
-        
-        pe[:, 0::2] = torch.sin(position * div_term)
-        pe[:, 1::2] = torch.cos(position * div_term)
-        pe = pe.unsqueeze(0)  # (1, max_len, d_model)
-        
-        self.register_buffer('pe', pe)
-    
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Args:
-            x: Input tensor, shape (batch, seq_len, d_model)
-        """
-        x = x + self.pe[:, :x.size(1), :]
-        return self.dropout(x)
 
 
 class LearnablePositionalEncoding(nn.Module):
@@ -110,7 +78,6 @@ class MultiHeadAttention(nn.Module):
         """
         batch_size, seq_len, _ = x.shape
         
-        # Project to Q, K, V
         q = self.q_proj(x).view(batch_size, seq_len, self.n_heads, self.head_dim)
         k = self.k_proj(x).view(batch_size, seq_len, self.n_heads, self.head_dim)
         v = self.v_proj(x).view(batch_size, seq_len, self.n_heads, self.head_dim)
@@ -120,7 +87,6 @@ class MultiHeadAttention(nn.Module):
         k = k.transpose(1, 2)
         v = v.transpose(1, 2)
         
-        # Compute attention scores
         attn_weights = torch.matmul(q, k.transpose(-2, -1)) * self.scale
         
         # Safe float32 masking
@@ -134,10 +100,8 @@ class MultiHeadAttention(nn.Module):
         attn_weights = torch.nan_to_num(attn_weights, nan=0.0)
         attn_weights = self.dropout(attn_weights)
         
-        # Apply attention to values
         attn_output = torch.matmul(attn_weights, v)
         
-        # Reshape and project output
         attn_output = attn_output.transpose(1, 2).contiguous().view(batch_size, seq_len, self.d_model)
         output = self.out_proj(attn_output)
         
@@ -175,12 +139,10 @@ class TransformerEncoderLayer(nn.Module):
         )
     
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # Self-attention with residual
         x_norm = self.norm1(x)
         attn_out, _ = self.attn(x_norm)
         x = x + self.dropout1(attn_out)
         
-        # Feed-forward with residual
         x = x + self.ff(self.norm2(x))
         
         return x
@@ -236,7 +198,6 @@ class ConvBlock(nn.Module):
         padding = kernel_size // 2
         
         if spatial_conv:
-            # Spatial convolution across electrodes
             self.conv = nn.Conv2d(
                 in_channels, out_channels,
                 kernel_size=(n_electrodes, 1),
@@ -245,7 +206,6 @@ class ConvBlock(nn.Module):
                 bias=False
             )
         else:
-            # Temporal convolution
             self.conv = nn.Conv2d(
                 in_channels, out_channels,
                 kernel_size=(1, kernel_size),
@@ -307,14 +267,12 @@ class CTNet(nn.Module):
         self.n_timepoints = n_timepoints
         self.n_classes = n_classes
         
-        # Initial temporal convolution
         self.temporal_conv1 = ConvBlock(
             1, conv_channels[0],
             kernel_size=kernel_sizes[0],
             dropout=dropout
         )
         
-        # Spatial convolution
         self.spatial_conv = ConvBlock(
             conv_channels[0], conv_channels[1],
             kernel_size=1,
@@ -323,7 +281,6 @@ class CTNet(nn.Module):
             n_electrodes=n_channels
         )
         
-        # Additional temporal convolutions
         self.temporal_conv2 = ConvBlock(
             conv_channels[1], conv_channels[2],
             kernel_size=kernel_sizes[1],
@@ -338,15 +295,12 @@ class CTNet(nn.Module):
             dropout=dropout
         )
         
-        # Calculate sequence length after convolutions
         seq_len = self._get_seq_len()
         
-        # Positional encoding
         self.pos_encoding = LearnablePositionalEncoding(
             seq_len, conv_channels[2], dropout
         )
         
-        # Transformer encoder
         self.transformer = TransformerEncoder(
             d_model=conv_channels[2],
             n_layers=n_transformer_layers,
@@ -355,7 +309,6 @@ class CTNet(nn.Module):
             dropout=dropout
         )
         
-        # Classification head
         self.classifier = nn.Sequential(
             nn.Linear(conv_channels[2], conv_channels[2] // 2),
             nn.GELU(),
@@ -363,7 +316,6 @@ class CTNet(nn.Module):
             nn.Linear(conv_channels[2] // 2, n_classes)
         )
         
-        # Initialize weights
         self._init_weights()
     
     def _get_seq_len(self) -> int:
@@ -398,11 +350,9 @@ class CTNet(nn.Module):
         Returns:
             Logits, shape (batch, n_classes)
         """
-        # Add channel dimension if needed
         if x.dim() == 3:
             x = x.unsqueeze(1)  # (batch, 1, channels, timepoints)
         
-        # Convolutional feature extraction
         x = self.temporal_conv1(x)  # (batch, C1, 64, T)
         x = self.spatial_conv(x)     # (batch, C2, 1, T)
         x = self.temporal_conv2(x)   # (batch, C3, 1, T/2)
@@ -411,16 +361,12 @@ class CTNet(nn.Module):
         # Reshape for transformer: (batch, seq_len, d_model)
         x = x.squeeze(2).permute(0, 2, 1)  # (batch, T', C3)
         
-        # Add positional encoding
         x = self.pos_encoding(x)
         
-        # Transformer encoder
         x = self.transformer(x)
         
-        # Global average pooling
         x = x.mean(dim=1)  # (batch, C3)
         
-        # Classification
         x = self.classifier(x)
         
         return x
@@ -471,24 +417,19 @@ class TCFormer(nn.Module):
         self.n_channels = n_channels
         self.n_timepoints = n_timepoints
         
-        # Multi-kernel temporal convolution
         self.conv_k3 = nn.Conv2d(1, 32, (1, 3), padding=(0, 1), bias=False)
         self.conv_k5 = nn.Conv2d(1, 32, (1, 5), padding=(0, 2), bias=False)
         self.conv_k7 = nn.Conv2d(1, 32, (1, 7), padding=(0, 3), bias=False)
         self.bn1 = nn.BatchNorm2d(96)
         
-        # Spatial convolution
         self.spatial = nn.Conv2d(96, d_model, (n_channels, 1), bias=False)
         self.bn2 = nn.BatchNorm2d(d_model)
         self.pool = nn.AvgPool2d((1, 4))
         
-        # Calculate sequence length
         seq_len = n_timepoints // 4
         
-        # Positional encoding
         self.pos_enc = LearnablePositionalEncoding(seq_len, d_model, dropout)
         
-        # Transformer
         self.transformer = TransformerEncoder(
             d_model=d_model,
             n_layers=n_layers,
@@ -512,35 +453,29 @@ class TCFormer(nn.Module):
             nn.ReLU(),
         )
         
-        # Classifier
         self.classifier = nn.Linear(tcn_channels, n_classes)
     
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if x.dim() == 3:
             x = x.unsqueeze(1)
         
-        # Multi-kernel convolution
         x1 = self.conv_k3(x)
         x2 = self.conv_k5(x)
         x3 = self.conv_k7(x)
         x = torch.cat([x1, x2, x3], dim=1)
         x = F.elu(self.bn1(x))
         
-        # Spatial convolution
         x = self.spatial(x)
         x = F.elu(self.bn2(x))
         x = self.pool(x)
         
-        # Transformer
         x = x.squeeze(2).permute(0, 2, 1)  # (batch, seq, d_model)
         x = self.pos_enc(x)
         x = self.transformer(x)
         
-        # TCN head
         x = x.permute(0, 2, 1)  # (batch, d_model, seq)
         x = self.tcn(x)
         
-        # Global average pooling and classify
         x = x.mean(dim=-1)
         x = self.classifier(x)
         
@@ -548,7 +483,6 @@ class TCFormer(nn.Module):
 
 
 if __name__ == '__main__':
-    # Test models
     print("Testing CTNet models...")
     
     batch_size = 16
@@ -558,13 +492,11 @@ if __name__ == '__main__':
     
     x = torch.randn(batch_size, n_channels, n_timepoints)
     
-    # Test CTNet
     model = CTNet(n_channels=n_channels, n_timepoints=n_timepoints, n_classes=n_classes)
     out = model(x)
     print(f"CTNet output shape: {out.shape}")
     print(f"CTNet parameters: {sum(p.numel() for p in model.parameters()):,}")
     
-    # Test TCFormer
     model2 = TCFormer(n_channels=n_channels, n_timepoints=n_timepoints, n_classes=n_classes)
     out2 = model2(x)
     print(f"TCFormer output shape: {out2.shape}")

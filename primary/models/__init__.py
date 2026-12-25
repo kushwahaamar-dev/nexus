@@ -64,18 +64,3 @@ def __getattr__(name):
     
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-
-# List all available models
-ALL_MODELS = [
-    'EEGNet',
-    'EEGNetAttention', 
-    'CTNet',
-    'TCFormer',
-    'ShallowConvNet',
-    'DeepConvNet',
-    'EEGResNet',
-    'ATCNet',
-    'EEGConformer',
-    'STGNN',
-    'MixNet',
-]

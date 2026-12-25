@@ -60,27 +60,22 @@ def main():
     print(f"Shapes: X_eeg={X_eeg.shape}, X_mid={X_mid.shape}, X_rocket={X_rocket.shape}")
     print("=" * 95)
 
-    # 1. Euclidean Alignment
     ea = EuclideanAlignmentFixed(reg=1e-4)
     bench("EuclideanAlignmentFixed.fit_transform", lambda: ea.fit_transform(X_eeg), runs=7)
 
-    # 2. CSP
     csp = CSPExtractor(n_components=6)
     bench("CSPExtractor.fit_transform", lambda: csp.fit_transform(X_eeg, y_eeg), runs=7)
 
-    # 3. FrequencyFeatureExtractor (Welch)
     freq = FrequencyFeatureExtractor(sampling_rate=160.0, method="welch")
     bench("FrequencyFeatureExtractor.transform", lambda: freq.transform(X_mid), runs=7)
 
-    # 4. HjorthParameterExtractor
     hjorth = HjorthParameterExtractor()
     bench("HjorthParameterExtractor.transform", lambda: hjorth.transform(X_eeg), runs=7)
 
-    # 5. StatisticalFeatureExtractor
     stat = StatisticalFeatureExtractor(n_segments=4)
     bench("StatisticalFeatureExtractor.transform", lambda: stat.transform(X_mid), runs=5)
 
-    # 6. MiniRocketTransformer (transform only, pre-fitted with 30 kernels)
+    # transform only; fitted beforehand on 4 trials with 30 kernels
     rocket = MiniRocketTransformer(num_kernels=30, random_state=42)
     rocket.fit(X_rocket[:4])
     bench("MiniRocketTransformer.transform", lambda: rocket.transform(X_rocket), runs=5)

@@ -38,7 +38,6 @@ def main() -> None:
 
     print(f"X: {X.shape}, y: {y.shape}")
 
-    # Preprocess
     pre = EEGPreprocessor(lowcut=4.0, highcut=40.0, normalize_method="zscore")
     X = pre.process(X, apply_notch=False, apply_baseline_correction=False)
 
@@ -48,7 +47,6 @@ def main() -> None:
         X, y, test_size=0.15, random_state=42, stratify=strat
     )
 
-    # Torch tensors
     X_train_t = torch.tensor(X_train, dtype=torch.float32).unsqueeze(1)
     X_val_t = torch.tensor(X_val, dtype=torch.float32).unsqueeze(1)
     y_limb_train = torch.tensor(y_train[:, 0], dtype=torch.long)
@@ -90,7 +88,6 @@ def main() -> None:
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
 
-        # Validation
         model.eval()
         limb_preds, limb_true = [], []
         exec_preds, exec_true = [], []

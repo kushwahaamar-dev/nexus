@@ -11,16 +11,13 @@ Usage:
     python run.py --mode predict --task primary --checkpoint_dir ./checkpoints/...
 """
 
-import os
 import sys
 import argparse
 import subprocess
 from pathlib import Path
-from datetime import datetime
 
 
 def run_training(task: str, epochs: int, device: str):
-    """Run training script."""
     script = 'train_challenge.py' if task == 'challenge' else 'train.py'
     cmd = [
         sys.executable, script,
@@ -40,7 +37,6 @@ def run_training(task: str, epochs: int, device: str):
 
 
 def run_prediction(task: str, checkpoint_dir: str, output_dir: str, device: str, train_epochs: int):
-    """Run prediction script."""
     cmd = [
         sys.executable, 'predict.py',
         '--task', task,
@@ -61,7 +57,6 @@ def run_prediction(task: str, checkpoint_dir: str, output_dir: str, device: str,
 
 
 def find_latest_checkpoint(checkpoints_dir: Path, task: str) -> str:
-    """Find the most recent checkpoint directory."""
     if not checkpoints_dir.exists():
         return None
     
@@ -72,7 +67,6 @@ def find_latest_checkpoint(checkpoints_dir: Path, task: str) -> str:
     if not candidates:
         return None
     
-    # Sort by modification time
     latest = max(candidates, key=lambda d: d.stat().st_mtime)
     return str(latest)
 
@@ -116,7 +110,6 @@ Examples:
     
     args = parser.parse_args()
     
-    # Quick mode
     if args.quick:
         args.epochs = 20
         print("Quick mode enabled: using 20 epochs")
@@ -136,7 +129,6 @@ Epochs:     {args.epochs}
 Device:     {args.device}
 """)
     
-    # Run based on mode
     if args.mode in ['full', 'train']:
         print(f"Starting training for {args.task} task...")
         retcode = run_training(args.task, args.epochs, args.device)
@@ -147,7 +139,6 @@ Device:     {args.device}
                 print("Continuing to prediction anyway...")
     
     if args.mode in ['full', 'predict']:
-        # Find checkpoint directory
         checkpoint_dir = args.checkpoint_dir
         if not checkpoint_dir:
             checkpoint_dir = find_latest_checkpoint(checkpoints_dir, args.task)
@@ -169,7 +160,6 @@ Device:     {args.device}
             print(f"Prediction failed with return code {retcode}")
             sys.exit(retcode)
     
-    # Final summary
     predictions_dir = Path(args.output_dir)
     if predictions_dir.exists():
         pred_files = list(predictions_dir.glob('*.npy'))

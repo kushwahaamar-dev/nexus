@@ -55,7 +55,6 @@ class ShallowConvNet(nn.Module):
         self.n_channels = n_channels
         self.n_timepoints = n_timepoints
         
-        # Temporal convolution
         self.temporal_conv = nn.Conv2d(
             1, n_filters,
             kernel_size=(1, filter_time_length),
@@ -63,7 +62,6 @@ class ShallowConvNet(nn.Module):
             bias=False
         )
         
-        # Spatial convolution
         self.spatial_conv = nn.Conv2d(
             n_filters, n_filters,
             kernel_size=(n_channels, 1),
@@ -73,7 +71,6 @@ class ShallowConvNet(nn.Module):
         
         self.bn = nn.BatchNorm2d(n_filters, momentum=0.1)
         
-        # Pooling
         self.pool = nn.AvgPool2d(
             kernel_size=(1, pool_time_length),
             stride=(1, pool_stride)
@@ -81,10 +78,8 @@ class ShallowConvNet(nn.Module):
         
         self.dropout = nn.Dropout(dropout)
         
-        # Calculate feature size
         feature_size = self._get_feature_size()
         
-        # Classifier
         self.classifier = nn.Linear(feature_size, n_classes)
     
     def _get_feature_size(self) -> int:
@@ -94,17 +89,14 @@ class ShallowConvNet(nn.Module):
             return x.numel()
     
     def _forward_features(self, x: torch.Tensor) -> torch.Tensor:
-        # Temporal convolution
         x = self.temporal_conv(x)
         
-        # Spatial convolution
         x = self.spatial_conv(x)
         x = self.bn(x)
         
         # Squaring nonlinearity (emphasizes power)
         x = x ** 2
         
-        # Average pooling
         x = self.pool(x)
         
         # Log transform (stabilizes variance, mimics log band power)
@@ -165,7 +157,6 @@ class DeepConvNet(nn.Module):
         self.n_channels = n_channels
         self.n_timepoints = n_timepoints
         
-        # First block: temporal + spatial convolution
         self.temporal_conv = nn.Conv2d(
             1, n_filters[0],
             kernel_size=(1, filter_time_length),
@@ -184,7 +175,6 @@ class DeepConvNet(nn.Module):
         self.pool1 = nn.MaxPool2d(kernel_size=(1, pool_time_length), stride=(1, pool_stride))
         self.dropout1 = nn.Dropout(dropout)
         
-        # Subsequent blocks
         self.blocks = nn.ModuleList()
         in_channels = n_filters[0]
         
@@ -199,10 +189,8 @@ class DeepConvNet(nn.Module):
             self.blocks.append(block)
             in_channels = out_channels
         
-        # Calculate feature size
         feature_size = self._get_feature_size()
         
-        # Classifier
         self.classifier = nn.Linear(feature_size, n_classes)
     
     def _get_feature_size(self) -> int:
@@ -212,7 +200,6 @@ class DeepConvNet(nn.Module):
             return x.numel()
     
     def _forward_features(self, x: torch.Tensor) -> torch.Tensor:
-        # First block
         x = self.temporal_conv(x)
         x = self.spatial_conv(x)
         x = self.bn1(x)
@@ -220,7 +207,6 @@ class DeepConvNet(nn.Module):
         x = self.pool1(x)
         x = self.dropout1(x)
         
-        # Subsequent blocks
         for block in self.blocks:
             x = block(x)
         
@@ -259,7 +245,6 @@ class ResBlock(nn.Module):
         
         self.dropout = nn.Dropout(dropout)
         
-        # Skip connection
         self.skip = nn.Identity() if in_channels == out_channels else nn.Conv2d(in_channels, out_channels, 1)
     
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -299,15 +284,12 @@ class EEGResNet(nn.Module):
         self.n_channels = n_channels
         self.n_timepoints = n_timepoints
         
-        # Input projection
         self.input_conv = nn.Conv2d(1, channels[0], (1, 15), padding=(0, 7), bias=False)
         self.input_bn = nn.BatchNorm2d(channels[0])
         
-        # Spatial reduction
         self.spatial_conv = nn.Conv2d(channels[0], channels[0], (n_channels, 1), bias=False)
         self.spatial_bn = nn.BatchNorm2d(channels[0])
         
-        # Residual blocks
         self.blocks = nn.ModuleList()
         in_ch = channels[0]
         
@@ -316,10 +298,8 @@ class EEGResNet(nn.Module):
             self.blocks.append(nn.AvgPool2d((1, 2)))
             in_ch = out_ch
         
-        # Global pooling
         self.global_pool = nn.AdaptiveAvgPool2d((1, 1))
         
-        # Classifier
         self.dropout = nn.Dropout(dropout)
         self.classifier = nn.Linear(channels[-1], n_classes)
     
@@ -327,21 +307,17 @@ class EEGResNet(nn.Module):
         if x.dim() == 3:
             x = x.unsqueeze(1)
         
-        # Input projection
         x = self.input_conv(x)
         x = self.input_bn(x)
         x = F.elu(x)
         
-        # Spatial reduction
         x = self.spatial_conv(x)
         x = self.spatial_bn(x)
         x = F.elu(x)
         
-        # Residual blocks
         for block in self.blocks:
             x = block(x)
         
-        # Global pooling and classify
         x = self.global_pool(x)
         x = x.flatten(start_dim=1)
         x = self.dropout(x)
@@ -351,7 +327,6 @@ class EEGResNet(nn.Module):
 
 
 if __name__ == '__main__':
-    # Test models
     print("Testing ConvNet models...")
     
     batch_size = 16
@@ -361,19 +336,16 @@ if __name__ == '__main__':
     
     x = torch.randn(batch_size, n_channels, n_timepoints)
     
-    # Test ShallowConvNet
     model = ShallowConvNet(n_channels=n_channels, n_timepoints=n_timepoints, n_classes=n_classes)
     out = model(x)
     print(f"ShallowConvNet output shape: {out.shape}")
     print(f"ShallowConvNet parameters: {sum(p.numel() for p in model.parameters()):,}")
     
-    # Test DeepConvNet
     model2 = DeepConvNet(n_channels=n_channels, n_timepoints=n_timepoints, n_classes=n_classes)
     out2 = model2(x)
     print(f"DeepConvNet output shape: {out2.shape}")
     print(f"DeepConvNet parameters: {sum(p.numel() for p in model2.parameters()):,}")
     
-    # Test EEGResNet
     model3 = EEGResNet(n_channels=n_channels, n_timepoints=n_timepoints, n_classes=n_classes)
     out3 = model3(x)
     print(f"EEGResNet output shape: {out3.shape}")

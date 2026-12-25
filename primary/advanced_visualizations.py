@@ -6,29 +6,13 @@ Comprehensive EEG visualizations for Best Visualization category.
 
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib.patches import Circle, FancyBboxPatch, ConnectionPatch
-from matplotlib.collections import LineCollection
-from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.patches import Circle, FancyBboxPatch
 import matplotlib.gridspec as gridspec
 from scipy import signal
 from scipy.stats import zscore
 from pathlib import Path
 import warnings
 warnings.filterwarnings('ignore')
-
-# Premium color palette
-COLORS = {
-    'primary': '#1E88E5',      # Blue
-    'secondary': '#43A047',    # Green
-    'accent': '#FDD835',       # Yellow
-    'danger': '#E53935',       # Red
-    'purple': '#8E24AA',       # Purple
-    'teal': '#00ACC1',         # Teal
-    'orange': '#FB8C00',       # Orange
-    'bg_dark': '#1a1a2e',      # Dark background
-    'bg_light': '#16213e',     # Light background
-    'text': '#eaeaea',         # Text
-}
 
 CLASS_NAMES = ['Left Hand', 'Right Hand', 'Both Hands', 'Both Feet']
 CLASS_COLORS = ['#3498db', '#e74c3c', '#9b59b6', '#2ecc71']
@@ -97,45 +81,35 @@ def create_hero_visualization(X, y, output_dir='visualizations'):
     fig = plt.figure(figsize=(20, 12), facecolor='#0f0f23')
     gs = gridspec.GridSpec(3, 4, figure=fig, hspace=0.35, wspace=0.3)
     
-    # Title
     fig.suptitle('NEXUS: Brain-Computer Interface Analysis', 
                  fontsize=24, fontweight='bold', color='white', y=0.98)
     fig.text(0.5, 0.94, 'Transfer-learning Hybrid EEG Temporal Analysis | Rice Datathon 2026',
              ha='center', fontsize=12, color='#888888')
     
-    # 1. Brain schematic with electrode positions (top-left, spans 2 cols)
     ax1 = fig.add_subplot(gs[0, :2])
     plot_brain_schematic(ax1, X, y)
     
-    # 2. Sample EEG traces (top-right, spans 2 cols)
     ax2 = fig.add_subplot(gs[0, 2:])
     plot_sample_traces(ax2, X, y)
     
-    # 3. Frequency spectrum by class (middle-left)
     ax3 = fig.add_subplot(gs[1, 0])
     plot_frequency_spectrum(ax3, X, y)
     
-    # 4. Time-frequency spectrogram (middle-center)
     ax4 = fig.add_subplot(gs[1, 1])
     plot_spectrogram(ax4, X, y)
     
-    # 5. Class distribution pie (middle-right-left)
     ax5 = fig.add_subplot(gs[1, 2])
     plot_class_distribution(ax5, y)
     
-    # 6. Motor cortex activation (middle-right-right)
     ax6 = fig.add_subplot(gs[1, 3])
     plot_motor_activation(ax6, X, y)
     
-    # 7. Connectivity matrix (bottom-left)
     ax7 = fig.add_subplot(gs[2, 0])
     plot_connectivity(ax7, X, y)
     
-    # 8. ERD timeline (bottom spans 2)
     ax8 = fig.add_subplot(gs[2, 1:3])
     plot_erd_timeline(ax8, X, y)
     
-    # 9. Model performance (bottom-right)
     ax9 = fig.add_subplot(gs[2, 3])
     plot_model_performance(ax9)
     
@@ -153,16 +127,13 @@ def plot_brain_schematic(ax, X, y):
     ax.axis('off')
     ax.set_title('64-Channel EEG Electrode Layout', fontsize=12, pad=10, color='white')
     
-    # Head outline
     theta = np.linspace(0, 2*np.pi, 100)
     ax.plot(np.cos(theta), np.sin(theta) * 0.85, color='#4a90d9', linewidth=2)
     
-    # Nose
     nose_x = [0, 0.12, 0, -0.12, 0]
     nose_y = [0.85, 0.98, 1.05, 0.98, 0.85]
     ax.plot(nose_x, nose_y, color='#4a90d9', linewidth=2)
     
-    # Ears
     for sign in [-1, 1]:
         ear_x = [sign * 1.0, sign * 1.08, sign * 1.1, sign * 1.08, sign * 1.0]
         ear_y = [0.15, 0.12, 0, -0.12, -0.15]
@@ -181,7 +152,6 @@ def plot_brain_schematic(ax, X, y):
     # Normalize for color mapping
     mu_power_norm = (mu_power - mu_power.min()) / (mu_power.max() - mu_power.min() + 1e-10)
     
-    # Plot electrodes
     for ch_id, (x, y_pos, name) in ELECTRODE_POSITIONS.items():
         if ch_id < 64:
             color = plt.cm.RdYlBu_r(mu_power_norm[ch_id])
@@ -191,7 +161,6 @@ def plot_brain_schematic(ax, X, y):
             else:
                 ax.scatter(x, y_pos, s=60, c=[color], edgecolors='white', linewidths=0.5, zorder=4)
     
-    # Add colorbar
     sm = plt.cm.ScalarMappable(cmap='RdYlBu_r')
     sm.set_array([])
     cbar = plt.colorbar(sm, ax=ax, shrink=0.5, aspect=20, pad=0.02)
@@ -199,7 +168,6 @@ def plot_brain_schematic(ax, X, y):
     cbar.ax.yaxis.set_tick_params(color='white')
     plt.setp(plt.getp(cbar.ax.axes, 'yticklabels'), color='white', fontsize=7)
     
-    # Label motor cortex
     ax.annotate('Motor Cortex\n(C3, Cz, C4)', xy=(0, 0.35), xytext=(0.7, 0.7),
                 fontsize=9, color='yellow', ha='center',
                 arrowprops=dict(arrowstyle='->', color='yellow', lw=1))
@@ -409,10 +377,8 @@ def plot_model_performance(ax):
     
     bars = ax.barh(models, accuracies, color=colors, alpha=0.8)
     
-    # Add baseline
     ax.axvline(25, color='gray', linestyle='--', alpha=0.7, label='Random')
     
-    # Add value labels
     for bar, acc in zip(bars, accuracies):
         ax.text(acc + 1, bar.get_y() + bar.get_height()/2, 
                 f'{acc}%', va='center', fontsize=9, color='white')
@@ -537,13 +503,11 @@ def create_methodology_infographic(output_dir='visualizations'):
     ax.axis('off')
     ax.set_facecolor('#0f0f23')
     
-    # Title
     ax.text(8, 9.5, 'NEXUS Methodology', fontsize=28, fontweight='bold', 
             ha='center', color='white')
     ax.text(8, 9, 'Transfer-learning Hybrid EEG Temporal Analysis', 
             fontsize=14, ha='center', color='#888888')
     
-    # Pipeline boxes
     boxes = [
         (1, 6.5, 'Raw EEG\n64ch × 656', '#e74c3c', '📡'),
         (4, 6.5, 'Preprocessing\n• Filter 4-40Hz\n• Normalization', '#3498db', '🔧'),
@@ -560,13 +524,11 @@ def create_methodology_infographic(output_dir='visualizations'):
         ax.text(x, y+0.6, emoji, fontsize=24, ha='center')
         ax.text(x, y-0.3, text, fontsize=9, ha='center', va='top', color='white')
     
-    # Arrows
     for i in range(4):
         ax.annotate('', xy=(boxes[i+1][0]-1.3, boxes[i][1]), 
                    xytext=(boxes[i][0]+1.3, boxes[i][1]),
                    arrowprops=dict(arrowstyle='->', color='white', lw=2))
     
-    # Key innovations
     innovations = [
         ('Euclidean Alignment', 'Aligns brain signals across 86 subjects for transfer learning', 2, 3),
         ('8 Neural Networks', 'Diverse architectures capture different EEG patterns', 8, 3),
@@ -577,7 +539,6 @@ def create_methodology_infographic(output_dir='visualizations'):
         ax.text(x, y, f'✓ {title}', fontsize=11, fontweight='bold', color='#2ecc71')
         ax.text(x, y-0.5, desc, fontsize=9, color='#888888')
     
-    # Results box
     result_box = FancyBboxPatch((5, 0.3), 6, 1.8, 
                                 boxstyle="round,pad=0.1,rounding_size=0.2",
                                 facecolor='#2ecc71', alpha=0.2, 
@@ -611,7 +572,6 @@ def create_confusion_matrix_viz(output_dir='visualizations'):
     
     im = ax.imshow(cm, cmap='Blues', aspect='auto')
     
-    # Add text annotations
     for i in range(4):
         for j in range(4):
             color = 'white' if cm[i, j] > 50 else 'black'
@@ -627,7 +587,6 @@ def create_confusion_matrix_viz(output_dir='visualizations'):
     ax.set_title('Confusion Matrix\n(Validation Set)', fontsize=14, 
                 fontweight='bold', color='white', pad=20)
     
-    # Colorbar
     cbar = plt.colorbar(im, ax=ax, shrink=0.8)
     cbar.set_label('Accuracy %', fontsize=10, color='white')
     cbar.ax.yaxis.set_tick_params(color='white')
@@ -645,7 +604,6 @@ if __name__ == '__main__':
     print("  NEXUS: Award-Winning Visualization Suite")
     print("=" * 60)
     
-    # Load data
     print("\nLoading data...")
     data_dir = Path('/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training')
     
@@ -664,7 +622,6 @@ if __name__ == '__main__':
     y = np.concatenate(y_list)
     print(f"  Loaded: {X.shape[0]} trials, {X.shape[1]} channels, {X.shape[2]} samples")
     
-    # Generate visualizations
     print("\nGenerating award-winning visualizations...")
     output_dir = '/Users/amar/Codes/Neurotrack/NEXUS/primary/visualizations'
     

@@ -23,17 +23,14 @@ import torch.nn as nn
 import torch.nn.functional as F
 from pathlib import Path
 from datetime import datetime
-from tqdm import tqdm
-from sklearn.model_selection import StratifiedKFold
-from sklearn.metrics import accuracy_score, classification_report
 import warnings
 warnings.filterwarnings('ignore')
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from utils.data_loader import EEGDataLoader, EEGDataset, LabelEncoder
+from utils.data_loader import EEGDataLoader, EEGDataset
 from utils.preprocessing import EEGPreprocessor
-from utils.augmentation import EEGAugmentor, MixupAugmentor
+from utils.augmentation import EEGAugmentor
 from train import set_seed
 
 
@@ -61,7 +58,6 @@ class MultiTaskEEGNet(nn.Module):
         
         F1, F2, D = 8, 16, 2
         
-        # Shared backbone (EEGNet-style)
         self.temporal_conv = nn.Conv2d(1, F1, (1, 64), padding=(0, 32), bias=False)
         self.bn1 = nn.BatchNorm2d(F1)
         
@@ -76,10 +72,8 @@ class MultiTaskEEGNet(nn.Module):
         self.pool2 = nn.AvgPool2d((1, 8))
         self.dropout2 = nn.Dropout(dropout)
         
-        # Calculate feature size
         feature_size = self._get_feature_size()
         
-        # Shared representation layer
         self.shared_fc = nn.Sequential(
             nn.Linear(feature_size, 128),
             nn.ReLU(),
@@ -88,7 +82,6 @@ class MultiTaskEEGNet(nn.Module):
             nn.ReLU()
         )
         
-        # Task-specific heads
         self.limb_head = nn.Linear(64, n_limb_classes)
         self.exec_head = nn.Linear(64, n_exec_classes)
     
@@ -120,14 +113,11 @@ class MultiTaskEEGNet(nn.Module):
         if x.dim() == 3:
             x = x.unsqueeze(1)
         
-        # Backbone
         x = self._forward_backbone(x)
         x = x.flatten(start_dim=1)
         
-        # Shared representation
         shared = self.shared_fc(x)
         
-        # Task outputs
         limb_logits = self.limb_head(shared)
         exec_logits = self.exec_head(shared)
         
@@ -157,7 +147,6 @@ class MultiTaskCTNet(nn.Module):
         self.n_channels = n_channels
         self.n_timepoints = n_timepoints
         
-        # Temporal convolutions
         self.temporal1 = nn.Sequential(
             nn.Conv2d(1, 32, (1, 25), padding=(0, 12), bias=False),
             nn.BatchNorm2d(32),
@@ -184,13 +173,10 @@ class MultiTaskCTNet(nn.Module):
             nn.Dropout(dropout)
         )
         
-        # Calculate sequence length
         seq_len = self._get_seq_len()
         
-        # Positional encoding
         self.pos_embed = nn.Parameter(torch.randn(1, seq_len, d_model) * 0.02)
         
-        # Transformer
         encoder_layer = nn.TransformerEncoderLayer(
             d_model=d_model,
             nhead=n_heads,
@@ -202,14 +188,12 @@ class MultiTaskCTNet(nn.Module):
         self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=n_layers)
         self.norm = nn.LayerNorm(d_model)
         
-        # Shared representation
         self.shared_fc = nn.Sequential(
             nn.Linear(d_model, d_model // 2),
             nn.GELU(),
             nn.Dropout(dropout)
         )
         
-        # Task-specific heads
         self.limb_head = nn.Linear(d_model // 2, n_limb_classes)
         self.exec_head = nn.Linear(d_model // 2, n_exec_classes)
     
@@ -226,27 +210,21 @@ class MultiTaskCTNet(nn.Module):
         if x.dim() == 3:
             x = x.unsqueeze(1)
         
-        # Convolutional backbone
         x = self.temporal1(x)
         x = self.spatial(x)
         x = self.temporal2(x)
         x = self.temporal3(x)
         
-        # Reshape for transformer
         x = x.squeeze(2).permute(0, 2, 1)  # (batch, seq, d_model)
         x = x + self.pos_embed[:, :x.size(1)]
         
-        # Transformer
         x = self.transformer(x)
         x = self.norm(x)
         
-        # Global pooling
         x = x.mean(dim=1)
         
-        # Shared representation
         shared = self.shared_fc(x)
         
-        # Task outputs
         limb_logits = self.limb_head(shared)
         exec_logits = self.exec_head(shared)
         
@@ -298,7 +276,6 @@ class MultiTaskTrainer:
             
             limb_logits, exec_logits = self.model(batch_x)
             
-            # Multi-task loss
             limb_loss = self.criterion(limb_logits, limb_y)
             exec_loss = self.criterion(exec_logits, exec_y)
             loss = self.limb_weight * limb_loss + self.exec_weight * exec_loss
@@ -467,7 +444,6 @@ def main():
     
     set_seed(args.seed)
     
-    # Device
     if args.device == 'auto':
         if torch.cuda.is_available():
             device = 'cuda'
@@ -480,16 +456,13 @@ def main():
     
     print(f"Using device: {device}")
     
-    # Paths
     project_root = Path(__file__).parent
     data_root = project_root.parent / '[Public] Dataset + Challenge Statement' / 'Dataset'
     
-    # Output
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     checkpoint_dir = project_root / 'checkpoints' / f'challenge_{timestamp}'
     os.makedirs(checkpoint_dir, exist_ok=True)
     
-    # Load challenge data
     print("Loading challenge dataset...")
     loader = EEGDataLoader(data_root, task='challenge')
     X, y, participant_ids = loader.get_combined_training_data(encode_labels=True)
@@ -504,11 +477,9 @@ def main():
     print(f"Limb distribution: {np.bincount(y_limb)}")
     print(f"Exec distribution: {np.bincount(y_exec)}")
     
-    # Preprocess
     preprocessor = EEGPreprocessor()
     X_processed = preprocessor.process(X)
     
-    # Split
     from sklearn.model_selection import train_test_split
     
     # Stratify by combined labels
@@ -521,7 +492,6 @@ def main():
         random_state=args.seed
     )
     
-    # Create datasets
     augmentor = EEGAugmentor()
     train_dataset = ChallengeDataset(X_train, y_limb_train, y_exec_train, augmentor=augmentor)
     val_dataset = ChallengeDataset(X_val, y_limb_val, y_exec_val)

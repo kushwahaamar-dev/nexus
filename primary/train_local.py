@@ -5,7 +5,6 @@ Simple Local Training - Run this directly in terminal:
     python3 train_local.py
 """
 
-import os
 import numpy as np
 import torch
 import torch.nn as nn
@@ -21,15 +20,12 @@ from models.eegnet import EEGNet, EEGNetAttention
 from models.ctnet import CTNet
 from models.deepconv import ShallowConvNet
 
-# Seed
 np.random.seed(42)
 torch.manual_seed(42)
 
-# Device
 device = 'mps' if torch.backends.mps.is_available() else 'cpu'
 print(f"Device: {device}")
 
-# Load data
 print("Loading data...")
 data_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training")
 label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
@@ -46,12 +42,10 @@ for x_file in sorted(data_dir.glob("X_train_*.npy"), key=lambda x: int(x.stem.sp
 X = np.concatenate(X_list).astype(np.float32)
 y = np.concatenate(y_list)
 
-# Normalize
 X = (X - X.mean(axis=2, keepdims=True)) / (X.std(axis=2, keepdims=True) + 1e-8)
 
 print(f"Data: {X.shape}, Classes: {np.bincount(y)}")
 
-# Split
 X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.15, stratify=y, random_state=42)
 train_loader = DataLoader(TensorDataset(torch.FloatTensor(X_train), torch.LongTensor(y_train)), batch_size=32, shuffle=True)
 val_loader = DataLoader(TensorDataset(torch.FloatTensor(X_val), torch.LongTensor(y_val)), batch_size=32)
@@ -89,10 +83,8 @@ def train_model(model, name, epochs=50):
     print(f"  BEST: {best_acc:.2f}%")
     return model, best_acc
 
-# Create checkpoints dir
 Path("checkpoints").mkdir(exist_ok=True)
 
-# Train models
 results = {}
 models_trained = []
 
@@ -109,7 +101,6 @@ for name, model in [
     except Exception as e:
         print(f"Error: {e}")
 
-# Ensemble
 print("\n=== ENSEMBLE ===")
 all_probs = []
 for name, m in models_trained:

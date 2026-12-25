@@ -10,7 +10,6 @@ OPTIMIZED Training - Uses existing checkpoints + adds new models
 Target: 80%+ in ~20 minutes
 """
 
-import os
 import numpy as np
 import torch
 import torch.nn as nn
@@ -135,7 +134,6 @@ def main():
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
     print(f"Device: {device}")
     
-    # Load data
     print("\nLoading data...")
     data_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training")
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
@@ -152,14 +150,12 @@ def main():
     X_raw = np.concatenate(X_list).astype(np.float32)
     y = np.concatenate(y_list)
     
-    # Normalize
     X_norm = (X_raw - X_raw.mean(axis=2, keepdims=True)) / (X_raw.std(axis=2, keepdims=True) + 1e-8)
     
     # Broadband filter for some models
     X_bb = bandpass_filter(X_raw, 4, 40, fs=160).astype(np.float32)
     X_bb_norm = (X_bb - X_bb.mean(axis=2, keepdims=True)) / (X_bb.std(axis=2, keepdims=True) + 1e-8)
     
-    # Split
     X_train, X_val, y_train, y_val = train_test_split(X_norm, y, test_size=0.15, stratify=y, random_state=42)
     X_train_bb, X_val_bb, _, _ = train_test_split(X_bb_norm, y, test_size=0.15, stratify=y, random_state=42)
     
@@ -167,16 +163,12 @@ def main():
     
     train_loader = DataLoader(TensorDataset(torch.FloatTensor(X_train), torch.LongTensor(y_train)), batch_size=32, shuffle=True)
     val_loader = DataLoader(TensorDataset(torch.FloatTensor(X_val), torch.LongTensor(y_val)), batch_size=32)
-    train_loader_bb = DataLoader(TensorDataset(torch.FloatTensor(X_train_bb), torch.LongTensor(y_train)), batch_size=32, shuffle=True)
-    val_loader_bb = DataLoader(TensorDataset(torch.FloatTensor(X_val_bb), torch.LongTensor(y_val)), batch_size=32)
     
     Path("checkpoints").mkdir(exist_ok=True)
     results = {}
     models_trained = []
     
-    # ============================================
     # LOAD EXISTING MODELS (Already trained!)
-    # ============================================
     print("\n=== Loading Existing Models ===")
     
     existing_models = [
@@ -191,7 +183,6 @@ def main():
             model.load_state_dict(torch.load(path, map_location=device))
             model.to(device).eval()
             
-            # Verify accuracy
             correct = 0
             with torch.no_grad():
                 for bx, by in val_loader:
@@ -204,9 +195,7 @@ def main():
         else:
             print(f"  {name} checkpoint not found - will train")
     
-    # ============================================
     # CSP + SVM (Gold Standard - Fast!)
-    # ============================================
     print("\n=== CSP + SVM (Gold Standard) ===")
     from sklearn.svm import SVC
     from sklearn.preprocessing import StandardScaler
@@ -226,25 +215,19 @@ def main():
     print(f"  CSP+SVM: {csp_svm_acc:.2f}%")
     results['CSP+SVM'] = csp_svm_acc
     
-    # ============================================
     # TRAIN NEW MODELS: ATCNet, EEGConformer
-    # ============================================
     
-    # ATCNet
     atcnet = ATCNet(n_channels=64, n_timepoints=656, n_classes=4)
     m_atc, acc_atc = train_model(atcnet, train_loader, val_loader, device, epochs=80, model_name="ATCNet")
     results['ATCNet'] = acc_atc
     models_trained.append(('ATCNet', m_atc))
     
-    # EEGConformer
     conformer = EEGConformer(n_channels=64, n_timepoints=656, n_classes=4)
     m_conf, acc_conf = train_model(conformer, train_loader, val_loader, device, epochs=80, model_name="EEGConformer")
     results['EEGConformer'] = acc_conf
     models_trained.append(('EEGConformer', m_conf))
     
-    # ============================================
     # OPTIMIZED ENSEMBLE
-    # ============================================
     print("\n=== Optimizing Ensemble Weights ===")
     
     all_probs = []
@@ -268,9 +251,7 @@ def main():
     print(f"  DL Ensemble: {100*best_acc:.2f}%")
     results['DL Ensemble'] = best_acc * 100
     
-    # ============================================
     # HYBRID ENSEMBLE (CSP + DL)
-    # ============================================
     print("\n=== Hybrid Ensemble (CSP + DL) ===")
     
     csp_probs = svm.predict_proba(X_val_csp_scaled)
@@ -287,9 +268,7 @@ def main():
     print(f"  Hybrid: {100*best_hybrid_acc:.2f}%")
     results['Hybrid (CSP+DL)'] = best_hybrid_acc * 100
     
-    # ============================================
     # FINAL RESULTS
-    # ============================================
     print("\n" + "=" * 60)
     print("  FINAL RESULTS")
     print("=" * 60)
