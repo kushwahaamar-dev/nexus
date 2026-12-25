@@ -4,6 +4,7 @@ NEXUS: Award-Winning Visualization Suite
 Comprehensive EEG visualizations for Best Visualization category.
 """
 
+import os
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, FancyBboxPatch
@@ -605,7 +606,10 @@ if __name__ == '__main__':
     print("=" * 60)
     
     print("\nLoading data...")
-    data_dir = Path('/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training')
+    data_root = Path(os.environ.get(
+        'NEXUS_DATA_ROOT',
+        '/Users/amar/Codes/Neurotrack/NEXUS/[Public] Dataset + Challenge Statement/Dataset'))
+    data_dir = data_root / 'Training'
     
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
     
@@ -623,7 +627,7 @@ if __name__ == '__main__':
     print(f"  Loaded: {X.shape[0]} trials, {X.shape[1]} channels, {X.shape[2]} samples")
     
     print("\nGenerating award-winning visualizations...")
-    output_dir = '/Users/amar/Codes/Neurotrack/NEXUS/primary/visualizations'
+    output_dir = str(Path(__file__).resolve().parent / 'visualizations')
     
     create_hero_visualization(X, y, output_dir)
     create_3d_brain_view(X, y, output_dir)

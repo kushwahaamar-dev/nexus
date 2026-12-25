@@ -39,6 +39,10 @@ from models.eegnet import EEGNet
 from models.deepconv import ShallowConvNet
 from models.advanced import ATCNet, MixNet
 from utils.euclidean_alignment import EuclideanAlignmentFixed as EuclideanAlignment
+from common import get_data_root, ensure_exists
+
+# Same directory generate_advanced_predictions.py reads from, whatever the cwd.
+CKPT_DIR = Path(__file__).resolve().parent / "checkpoints"
 
 
 # CSP Implementation for Multi-class
@@ -75,7 +79,8 @@ class CSPMultiClass:
                     n = self.n_components // 2
                     selected = np.concatenate([idx[:n], idx[-n:]])
                     self.filters[(c1, c2)] = eigvecs[:, selected].T
-                except:
+                except (np.linalg.LinAlgError, ValueError) as e:
+                    print(f"  CSP eigh failed for classes {c1},{c2} ({e}); using raw channels")
                     self.filters[(c1, c2)] = np.eye(n_channels)[:self.n_components]
         
         return self
@@ -227,7 +232,7 @@ def train_model(model, train_loader, val_loader, device, epochs, name, lr=1e-3, 
         
         if score > best_score:
             best_score = score
-            torch.save(model.state_dict(), f"checkpoints/{ckpt_name}")
+            torch.save(model.state_dict(), CKPT_DIR / ckpt_name)
             patience_counter = 0
         else:
             patience_counter += 1
@@ -239,7 +244,7 @@ def train_model(model, train_loader, val_loader, device, epochs, name, lr=1e-3, 
             print(f"  Early stop at epoch {epoch+1}")
             break
     
-    model.load_state_dict(torch.load(f"checkpoints/{ckpt_name}"))
+    model.load_state_dict(torch.load(CKPT_DIR / ckpt_name))
     print(f"  BEST SCORE: {best_score:.4f}")
     return model, best_score
 
@@ -261,10 +266,8 @@ def main():
     print("\nLoading challenge data...")
     
     # Use Challenge_Dataset for advanced challenge (has both limb AND execution_type)
-    data_dir = Path("/Users/amar/Codes/Neurotrack/NEXUS/[Public] Dataset + Challenge Statement/Dataset/Challenge_Dataset/Training_Challenge")
-    
-    if not data_dir.exists():
-        data_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Challenge_Dataset/Training_Challenge")
+    data_dir = get_data_root() / "Challenge_Dataset" / "Training_Challenge"
+    ensure_exists(data_dir, "Training_Challenge directory")
     
     limb_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
     exec_map = {'real': 0, 'imagined': 1}
@@ -320,7 +323,14 @@ def main():
         X_norm, y_limb, y_exec, test_size=0.15, stratify=strat_labels, random_state=42
     )
     
-    print(f"Train: {len(X_train)}, Val: {len(X_val)}")
+    # Half of the validation split is kept out of checkpoint selection and
+    # ensemble-weight search so the final score is measured on unseen trials.
+    X_val, X_test, y_limb_val, y_limb_test, y_exec_val, y_exec_test = train_test_split(
+        X_val, y_limb_val, y_exec_val, test_size=0.5,
+        stratify=y_limb_val * 10 + y_exec_val, random_state=42
+    )
+    
+    print(f"Train: {len(X_train)}, Val: {len(X_val)}, Test: {len(X_test)}")
     
     train_ds = TensorDataset(
         torch.FloatTensor(X_train),
@@ -336,7 +346,7 @@ def main():
     train_loader = DataLoader(train_ds, batch_size=64, shuffle=True, drop_last=True)
     val_loader = DataLoader(val_ds, batch_size=64)
     
-    Path("checkpoints").mkdir(exist_ok=True)
+    CKPT_DIR.mkdir(exist_ok=True)
     
     # Train Models (4 archs × 2 seeds = 8 models)
     all_models = []
@@ -366,10 +376,12 @@ def main():
     csp_limb = CSPMultiClass(n_components=8, reg=1e-4)
     X_train_csp_limb = csp_limb.fit_transform(X_train, y_limb_train)
     X_val_csp_limb = csp_limb.transform(X_val)
+    X_test_csp_limb = csp_limb.transform(X_test)
     
     scaler_limb = StandardScaler()
     X_train_csp_limb_s = scaler_limb.fit_transform(X_train_csp_limb)
     X_val_csp_limb_s = scaler_limb.transform(X_val_csp_limb)
+    X_test_csp_limb_s = scaler_limb.transform(X_test_csp_limb)
     
     svm_limb = SVC(kernel='rbf', C=10, probability=True)
     svm_limb.fit(X_train_csp_limb_s, y_limb_train)
@@ -380,10 +392,12 @@ def main():
     csp_exec = CSPMultiClass(n_components=6, reg=1e-4)
     X_train_csp_exec = csp_exec.fit_transform(X_train, y_exec_train)
     X_val_csp_exec = csp_exec.transform(X_val)
+    X_test_csp_exec = csp_exec.transform(X_test)
     
     scaler_exec = StandardScaler()
     X_train_csp_exec_s = scaler_exec.fit_transform(X_train_csp_exec)
     X_val_csp_exec_s = scaler_exec.transform(X_val_csp_exec)
+    X_test_csp_exec_s = scaler_exec.transform(X_test_csp_exec)
     
     svm_exec = SVC(kernel='rbf', C=10, probability=True)
     svm_exec.fit(X_train_csp_exec_s, y_exec_train)
@@ -399,9 +413,12 @@ def main():
     
     limb_probs_list = []
     exec_probs_list = []
+    test_limb_probs_list = []
+    test_exec_probs_list = []
     model_names = []
     
     X_val_t = torch.FloatTensor(X_val).to(device)
+    X_test_t = torch.FloatTensor(X_test).to(device)
     
     for name, model in all_models:
         model.eval()
@@ -409,13 +426,18 @@ def main():
             limb_logits, exec_logits = model(X_val_t)
             limb_probs = torch.softmax(limb_logits, dim=1).cpu().numpy()
             exec_probs = torch.softmax(exec_logits, dim=1).cpu().numpy()
+            test_limb_logits, test_exec_logits = model(X_test_t)
         limb_probs_list.append(limb_probs)
         exec_probs_list.append(exec_probs)
+        test_limb_probs_list.append(torch.softmax(test_limb_logits, dim=1).cpu().numpy())
+        test_exec_probs_list.append(torch.softmax(test_exec_logits, dim=1).cpu().numpy())
         model_names.append(name)
     
     # Add CSP predictions
     limb_probs_list.append(svm_limb.predict_proba(X_val_csp_limb_s))
     exec_probs_list.append(svm_exec.predict_proba(X_val_csp_exec_s))
+    test_limb_probs_list.append(svm_limb.predict_proba(X_test_csp_limb_s))
+    test_exec_probs_list.append(svm_exec.predict_proba(X_test_csp_exec_s))
     model_names.append('CSP+SVM')
     
     # Grid search for best weights
@@ -445,14 +467,14 @@ def main():
         if w > 0.03:
             print(f"  {name}: {w:.3f}")
     
-    limb_ensemble = sum(w * p for w, p in zip(best_weights, limb_probs_list))
-    exec_ensemble = sum(w * p for w, p in zip(best_weights, exec_probs_list))
+    limb_ensemble = sum(w * p for w, p in zip(best_weights, test_limb_probs_list))
+    exec_ensemble = sum(w * p for w, p in zip(best_weights, test_exec_probs_list))
     
     limb_preds_final = np.argmax(limb_ensemble, axis=1)
     exec_preds_final = np.argmax(exec_ensemble, axis=1)
     
-    final_limb_acc = accuracy_score(y_limb_val, limb_preds_final)
-    final_exec_acc = accuracy_score(y_exec_val, exec_preds_final)
+    final_limb_acc = accuracy_score(y_limb_test, limb_preds_final)
+    final_exec_acc = accuracy_score(y_exec_test, exec_preds_final)
     final_score = 0.7 * final_limb_acc + 0.3 * final_exec_acc
     
     results['ENSEMBLE'] = final_score
@@ -465,12 +487,12 @@ def main():
         'combined_score': final_score
     }
     
-    np.save('checkpoints/adv_ensemble_config.npy', ensemble_config, allow_pickle=True)
+    np.save(CKPT_DIR / 'adv_ensemble_config.npy', ensemble_config, allow_pickle=True)
     
     # Save CSP and scalers
-    np.save('checkpoints/csp_limb.npy', {'csp': csp_limb, 'scaler': scaler_limb, 'svm': svm_limb}, allow_pickle=True)
-    np.save('checkpoints/csp_exec.npy', {'csp': csp_exec, 'scaler': scaler_exec, 'svm': svm_exec}, allow_pickle=True)
-    np.save('checkpoints/ea_matrix.npy', ea.ref_matrix)
+    np.save(CKPT_DIR / 'csp_limb.npy', {'csp': csp_limb, 'scaler': scaler_limb, 'svm': svm_limb}, allow_pickle=True)
+    np.save(CKPT_DIR / 'csp_exec.npy', {'csp': csp_exec, 'scaler': scaler_exec, 'svm': svm_exec}, allow_pickle=True)
+    np.save(CKPT_DIR / 'ea_matrix.npy', ea.ref_matrix)
     
     # Results
     elapsed = time.time() - start_time
@@ -484,7 +506,7 @@ def main():
         print(f"  {name:25s}: {100*score:.2f}%{marker}")
     
     print(f"\n  {'='*40}")
-    print(f"  ENSEMBLE ACCURACY")
+    print(f"  ENSEMBLE ACCURACY (held-out test split)")
     print(f"  Limb:     {100*final_limb_acc:.2f}%")
     print(f"  Exec:     {100*final_exec_acc:.2f}%")
     print(f"  Combined: {100*final_score:.2f}%")

@@ -32,6 +32,7 @@ from train_advanced_ensemble import (
     MultiTaskATCNet,
     MultiTaskMixNet,
 )
+from common import get_data_root, ensure_exists
 
 
 def main():
@@ -44,10 +45,8 @@ def main():
     
     # Paths - Use Challenge_Dataset for advanced challenge
     ckpt_dir = Path(__file__).resolve().parent / "checkpoints"
-    eval_dir = Path("/Users/amar/Codes/Neurotrack/NEXUS/[Public] Dataset + Challenge Statement/Dataset/Challenge_Dataset/Evaluation_Challenge")
-    
-    if not eval_dir.exists():
-        eval_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Challenge_Dataset/Evaluation_Challenge")
+    eval_dir = get_data_root() / "Challenge_Dataset" / "Evaluation_Challenge"
+    ensure_exists(eval_dir, "Evaluation_Challenge directory")
     
     pred_dir = Path(__file__).resolve().parent / "predictions"
     pred_dir.mkdir(exist_ok=True)
@@ -85,15 +84,12 @@ def main():
                 matching_key = k
                 break
         
-        if ckpt_path.exists():
-            try:
-                model = model_class(n_channels=64, n_timepoints=656).to(device)
-                model.load_state_dict(torch.load(ckpt_path, map_location=device, weights_only=True))
-                model.eval()
-                loaded_models[ckpt_name] = (model, weights.get(matching_key, 1.0/len(model_configs)))
-                print(f"  Loaded: {ckpt_name}")
-            except Exception as e:
-                print(f"  Failed to load {ckpt_name}: {e}")
+        ensure_exists(ckpt_path, "Checkpoint")
+        model = model_class(n_channels=64, n_timepoints=656).to(device)
+        model.load_state_dict(torch.load(ckpt_path, map_location=device, weights_only=True))
+        model.eval()
+        loaded_models[ckpt_name] = (model, weights.get(matching_key, 1.0/len(model_configs)))
+        print(f"  Loaded: {ckpt_name}")
     
     csp_limb_data = np.load(ckpt_dir / "csp_limb.npy", allow_pickle=True).item()
     csp_exec_data = np.load(ckpt_dir / "csp_exec.npy", allow_pickle=True).item()
