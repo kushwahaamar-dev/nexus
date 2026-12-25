@@ -3,7 +3,7 @@
 Hi! I’m an undergrad who built this for the NeuroTrack challenge. I wanted something that was **easy to explain** but still strong enough to compete. I named it **NEXUS** (Neural EXtraction & Understanding System).
 
 **Best validation accuracy:** **76.66%**  
-**Submission file:** `predictions/submission.zip`  
+**Submission file:** `predictions/submission.zip` (from CSP + SVM alone, see the [main README](../README.md#about-the-submitted-predictions))  
 **Runs on:** Mac (MPS), but works on CPU too
 
 ---
@@ -85,10 +85,10 @@ python3 generate_predictions.py
 
 This creates:
 ```
-predictions/y_pred_87.npy
+predictions_ensemble/y_pred_87.npy
 ...
-predictions/y_pred_106.npy
-predictions/submission.zip
+predictions_ensemble/y_pred_106.npy
+predictions_ensemble/submission.zip
 ```
 
 ---
@@ -158,9 +158,8 @@ This code assumes the dataset is located here:
 /Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset
 ```
 
-If your folder is different, update the paths in:
+If your folder is different, set `NEXUS_DATA` for `generate_predictions.py` and update the paths in:
 - `train_final_push.py`
-- `generate_predictions.py`
 - `visualizations.py`
 
 ---
@@ -169,7 +168,7 @@ If your folder is different, update the paths in:
 
 - **MPS** gave me the fastest training on Mac.
 - If you see NaN warnings from Euclidean Alignment, the run still finishes, but EA models can drop in accuracy.
-- I used `train_final_push.py` for the best score and `generate_predictions.py` for the final submission.
+- I used `train_final_push.py` for the best score. `generate_predictions.py` now runs the full ensemble and writes to `predictions_ensemble/`.
 
 ---
 

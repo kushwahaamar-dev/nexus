@@ -8,7 +8,7 @@ Hey! I'm an undergrad and this is my solution for the NeuroTrack EEG classificat
 
 | Challenge | Task | Accuracy | Submission |
 |-----------|------|----------|------------|
-| **Primary** | 4-class limb classification | **76.66%** | `primary/predictions/submission.zip` |
+| **Primary** | 4-class limb classification | **76.66%** (validation) | `primary/predictions/submission.zip` ([see note](#about-the-submitted-predictions)) |
 | **Advanced** | Limb + Real vs Imagined | **68.99%** | `advanced/predictions/submission_challenge.zip` |
 
 ---
@@ -44,7 +44,7 @@ I tried a bunch of things before landing on what worked. Here's the journey:
 
 ### What Actually Worked
 1. **Bandpass filtering (4-40 Hz)** — removes noise outside the motor imagery frequency range
-2. **Euclidean Alignment** — this was huge! It whitens the EEG channels with one matrix computed from all the training subjects together
+2. **Euclidean Alignment** for CSP + SVM — it whitens the EEG channels with one matrix computed from all the training subjects together
 3. **Multi-model ensemble** — different models catch different patterns
 4. **CSP + SVM** — old-school BCI method but it adds complementary spatial information
 
@@ -111,7 +111,7 @@ python train_final_push.py
 # Step 2: Generate predictions
 python generate_predictions.py
 
-# Your submission is now at: predictions/submission.zip
+# Your submission is now at: predictions_ensemble/submission.zip
 ```
 
 ### Advanced Challenge (68.99%)
@@ -154,7 +154,7 @@ python advanced_visualizations.py
 | EEGConformer-EA | Full transformer with convolutional embedding | 13% |
 | CSP + SVM | Classic BCI, projects to discriminative spatial patterns | **19%** |
 
-The `-EA` suffix means the model was trained on Euclidean Aligned data.
+The `-EA` suffix marks the models from the Euclidean Alignment training run.
 
 Funny thing: CSP+SVM is the oldest technique here but got the highest weight! It captures spatial patterns that the deep models miss.
 
@@ -170,7 +170,7 @@ The loss is weighted: `0.7 * limb_loss + 0.3 * exec_loss` since the scoring form
 
 ## Key Techniques Explained
 
-### Euclidean Alignment (this was a game-changer)
+### Euclidean Alignment
 
 Different people have different brain activity patterns even for the same task. Standard EA handles that by computing a separate whitening matrix for each subject. **My version is simpler:** it averages the covariance of every trial from every subject and applies that one matrix to everyone, so it doesn't correct for differences between people.
 
@@ -183,7 +183,7 @@ aligned_data = whitening_matrix @ original_data
 
 The covariances come from z-scored trials, but the matrix is applied to the filtered data before z-scoring.
 
-This single technique boosted my accuracy by like 5-8% on my validation split. Fitting one matrix per subject is the obvious next thing to try.
+I used to say here that this boosted my accuracy by 5-8%. I can't back that up. When I re-scored the four saved `-EA` networks, all of them did better on data that was filtered but not aligned (ShallowConvNet-EA: 61.9% vs 52.1%), so `generate_predictions.py` skips alignment for them. Fitting one matrix per subject is the obvious next thing to try.
 
 ### Common Spatial Patterns (CSP)
 
@@ -236,9 +236,15 @@ You can see the mu rhythm suppression during motor imagery, which is the classic
 | EEGNet-Attention | 61.3% |
 | CSP + SVM | 58.4% |
 
+These are the numbers I recorded during the datathon. In December 2026 I re-scored the saved checkpoints on the same split. The ensemble gets 77.11% with the weights above, but some single models come out lower than the table: ShallowConvNet-EA 61.9%, EEGConformer-EA 50.2%, MixNet-EA 57.8% and CSP + SVM 49.9%.
+
 Random chance is 25%, so 76.66% is about **3x better than guessing**.
 
 **What this score does and doesn't show:** I validated on a random 85/15 split of trials, so the same people appear in both training and validation. The alignment matrix was computed before that split, and the ensemble weights were tuned on the validation trials. To see how much the mixed split helps, I later compared split types on the public PhysioNet EEGMMIDB recordings. With CSP + SVM, the mixed split scored 45.3% and holding out whole subjects scored 33.3%, a 12-point gap. Expect lower accuracy on new people. Code: `primary/leakage_diagnostic.py`, results: `primary/leakage_results/`.
+
+#### About the submitted predictions
+
+The files in `primary/predictions/` came from CSP + SVM alone, not the ensemble. The original `generate_predictions.py` looked for checkpoint files that didn't exist and skipped every network without stopping. A CSP + SVM-only rebuild matches 1,687 of the 1,706 predictions. I've left those files as they were and fixed the script, which now stops if a network can't load and writes to `primary/predictions_ensemble/`. The evaluation labels aren't public, so I don't have an accuracy for either set.
 
 ### Advanced Challenge
 
@@ -298,12 +304,11 @@ Each file is shape `(N, 2)` with columns `[limb_type, execution_type]`.
 
 The code expects the dataset at:
 ```
-/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/
+NEXUS/[Public] Dataset + Challenge Statement/Dataset/
 ```
 
-If your path is different, update these files:
+If your path is different, set `NEXUS_DATA` for `primary/generate_predictions.py` and update these files:
 - `primary/train_final_push.py`
-- `primary/generate_predictions.py`
 - `advanced/train_advanced_ensemble.py`
 - `advanced/generate_advanced_predictions.py`
 

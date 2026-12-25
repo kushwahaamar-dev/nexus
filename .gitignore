@@ -1,6 +1,7 @@
 # Dataset (too large for git)
 [Public] Dataset + Challenge Statement/
 data/
+primary/predictions_ensemble/
 
 # Python
 __pycache__/
