@@ -20,7 +20,7 @@ import torch.optim as optim
 from torch.optim.lr_scheduler import OneCycleLR
 from pathlib import Path
 from datetime import datetime
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.metrics import accuracy_score
 import warnings
 warnings.filterwarnings('ignore')
@@ -204,7 +204,7 @@ class Trainer:
             if val_acc > self.best_val_acc:
                 self.best_val_acc = val_acc
                 self.patience_counter = 0
-                best_model_state = self.model.state_dict().copy()
+                best_model_state = {k: v.clone() for k, v in self.model.state_dict().items()}
                 
                 if checkpoint_dir:
                     torch.save(best_model_state, f"{checkpoint_dir}/best_model.pt")
@@ -341,13 +341,15 @@ def train_deep_model(
 def cross_validate(
     X: np.ndarray,
     y: np.ndarray,
+    groups: np.ndarray,
     n_folds: int = 5,
     epochs: int = 50,
     device: str = 'cuda',
     checkpoint_dir: str = None
 ):
     """
-    Perform cross-validation with all models.
+    Perform cross-validation with all models. Folds never split a participant
+    (groups) across train and validation.
     """
     n_channels = X.shape[1]
     n_timepoints = X.shape[2]
@@ -359,7 +361,7 @@ def cross_validate(
     print(f"Classes: {n_classes}")
     print(f"{'='*60}")
     
-    skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=42)
+    skf = StratifiedGroupKFold(n_splits=n_folds, shuffle=True, random_state=42)
     
     # Model classes to train
     deep_models = [
@@ -380,7 +382,7 @@ def cross_validate(
     
     all_models = []
     
-    for fold, (train_idx, val_idx) in enumerate(skf.split(X, y)):
+    for fold, (train_idx, val_idx) in enumerate(skf.split(X, y, groups)):
         print(f"\n{'='*60}")
         print(f"FOLD {fold + 1}/{n_folds}")
         print(f"{'='*60}")
@@ -423,7 +425,6 @@ def cross_validate(
                 fold_models.append((model_name, model))
             except Exception as e:
                 print(f"Error training {model_name}: {e}")
-                fold_results[model_name].append(0)
         
         try:
             csp_models, csp, freq_ext, hjorth_ext, scaler = train_csp_models(
@@ -516,7 +517,7 @@ def main():
     # Run cross-validation
     if not args.no_cv:
         results, all_models = cross_validate(
-            X, y,
+            X, y, participant_ids,
             n_folds=args.folds,
             epochs=args.epochs,
             device=device,
@@ -531,10 +532,12 @@ def main():
     preprocessor = EEGPreprocessor()
     X_processed = preprocessor.process(X)
     
-    from sklearn.model_selection import train_test_split
-    X_train, X_val, y_train, y_val = train_test_split(
-        X_processed, y, test_size=0.15, stratify=y, random_state=args.seed
-    )
+    # One fold of a 7-way grouped split (~14%) holds out whole participants.
+    train_idx, val_idx = next(StratifiedGroupKFold(
+        n_splits=7, shuffle=True, random_state=args.seed
+    ).split(X_processed, y, participant_ids))
+    X_train, X_val = X_processed[train_idx], X_processed[val_idx]
+    y_train, y_val = y[train_idx], y[val_idx]
     
     augmentor = EEGAugmentor()
     train_dataset = EEGDataset(X_train, y_train, augmentor=augmentor)

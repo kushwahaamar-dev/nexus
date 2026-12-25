@@ -386,7 +386,7 @@ class MultiTaskTrainer:
             if combined_acc > best_combined_acc:
                 best_combined_acc = combined_acc
                 self.patience_counter = 0
-                best_model_state = self.model.state_dict().copy()
+                best_model_state = {k: v.clone() for k, v in self.model.state_dict().items()}
                 
                 if checkpoint_dir:
                     torch.save(best_model_state, f"{checkpoint_dir}/best_model.pt")
@@ -480,17 +480,18 @@ def main():
     preprocessor = EEGPreprocessor()
     X_processed = preprocessor.process(X)
     
-    from sklearn.model_selection import train_test_split
+    from sklearn.model_selection import StratifiedGroupKFold
     
     # Stratify by combined labels
     y_combined = y_limb * 2 + y_exec  # 8 combined classes
     
-    X_train, X_val, y_limb_train, y_limb_val, y_exec_train, y_exec_val = train_test_split(
-        X_processed, y_limb, y_exec,
-        test_size=0.15,
-        stratify=y_combined,
-        random_state=args.seed
-    )
+    # One fold of a 7-way grouped split (~14%) holds out whole participants.
+    train_idx, val_idx = next(StratifiedGroupKFold(
+        n_splits=7, shuffle=True, random_state=args.seed
+    ).split(X_processed, y_combined, participant_ids))
+    X_train, X_val = X_processed[train_idx], X_processed[val_idx]
+    y_limb_train, y_limb_val = y_limb[train_idx], y_limb[val_idx]
+    y_exec_train, y_exec_val = y_exec[train_idx], y_exec[val_idx]
     
     augmentor = EEGAugmentor()
     train_dataset = ChallengeDataset(X_train, y_limb_train, y_exec_train, augmentor=augmentor)

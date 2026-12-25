@@ -278,7 +278,7 @@ def _load_one_subject(subj, data_root, X_list, y_list, g_list):
     return added
 
 
-def train_eegnet(Xtr, ytr, Xva, yva, epochs=20, patience=6, seed=42):
+def train_eegnet(Xtr, ytr, Xva, yva, epochs=20, patience=6, seed=42, groups_tr=None):
     import sys
     import torch
     import torch.nn as nn
@@ -286,6 +286,15 @@ def train_eegnet(Xtr, ytr, Xva, yva, epochs=20, patience=6, seed=42):
 
     sys.path.insert(0, str(Path(__file__).parent))
     from models.eegnet import EEGNet
+
+    # Epoch selection and early stopping use a slice of the training data, so
+    # the evaluation fold is only scored once, at the end.
+    if groups_tr is None:
+        fit_idx, sel_idx = leaked_split(ytr, test_size=0.15, seed=seed)
+    else:
+        fit_idx, sel_idx = grouped_holdout(groups_tr, test_size=0.15, seed=seed)
+    Xsel, ysel = Xtr[sel_idx], ytr[sel_idx]
+    Xtr, ytr = Xtr[fit_idx], ytr[fit_idx]
 
     torch.manual_seed(seed)
     np.random.seed(seed)
@@ -303,7 +312,8 @@ def train_eegnet(Xtr, ytr, Xva, yva, epochs=20, patience=6, seed=42):
         shuffle=True,
     )
     Xva_t = torch.tensor(Xva, device=device)
-    yva_t = torch.tensor(yva, device=device)
+    Xsel_t = torch.tensor(Xsel, device=device)
+    ysel_t = torch.tensor(ysel, device=device)
     best_acc = -1.0
     best_state = None
     stale = 0
@@ -317,8 +327,8 @@ def train_eegnet(Xtr, ytr, Xva, yva, epochs=20, patience=6, seed=42):
             opt.step()
         model.eval()
         with torch.no_grad():
-            pred = model(Xva_t).argmax(1)
-            acc = float((pred == yva_t).float().mean().cpu())
+            pred = model(Xsel_t).argmax(1)
+            acc = float((pred == ysel_t).float().mean().cpu())
         if acc > best_acc:
             best_acc = acc
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
@@ -326,7 +336,7 @@ def train_eegnet(Xtr, ytr, Xva, yva, epochs=20, patience=6, seed=42):
         else:
             stale += 1
         if epoch % 5 == 0 or epoch == 1:
-            print(f"    eegnet epoch {epoch:02d}  val_acc={acc:.3f}  best={best_acc:.3f}")
+            print(f"    eegnet epoch {epoch:02d}  sel_acc={acc:.3f}  best={best_acc:.3f}")
         if stale >= patience:
             print(f"    early stop at {epoch}")
             break
@@ -337,7 +347,7 @@ def train_eegnet(Xtr, ytr, Xva, yva, epochs=20, patience=6, seed=42):
     return {
         "acc": float(accuracy_score(yva, pred)),
         "balanced_acc": float(balanced_accuracy_score(yva, pred)),
-        "best_val_acc": float(best_acc),
+        "best_sel_acc": float(best_acc),
         "n_train": int(len(ytr)),
         "n_val": int(len(yva)),
         "device": device,
@@ -421,7 +431,9 @@ def run_eegnet_suite(X, y, groups, epochs, n_splits):
     folds = []
     for fold_i, (tr, va) in enumerate(grouped_kfold(groups, n_splits=n_splits), start=1):
         print(f"  grouped fold {fold_i}/{n_splits}")
-        r = train_eegnet(X_subj[tr], y[tr], X_subj[va], y[va], epochs=epochs)
+        r = train_eegnet(
+            X_subj[tr], y[tr], X_subj[va], y[va], epochs=epochs, groups_tr=groups[tr]
+        )
         r["subject_overlap"] = subject_overlap(groups, tr, va)
         folds.append(r)
         print(f"    acc={r['acc']:.4f}")
