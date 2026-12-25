@@ -44,7 +44,7 @@ I tried a bunch of things before landing on what worked. Here's the journey:
 
 ### What Actually Worked
 1. **Bandpass filtering (4-40 Hz)** — removes noise outside the motor imagery frequency range
-2. **Euclidean Alignment** — this was huge! It aligns the covariance matrices across subjects so they're more similar
+2. **Euclidean Alignment** — this was huge! It whitens the EEG channels with one matrix computed from all the training subjects together
 3. **Multi-model ensemble** — different models catch different patterns
 4. **CSP + SVM** — old-school BCI method but it adds complementary spatial information
 
@@ -172,7 +172,7 @@ The loss is weighted: `0.7 * limb_loss + 0.3 * exec_loss` since the scoring form
 
 ### Euclidean Alignment (this was a game-changer)
 
-Different people have different brain activity patterns even for the same task. EA computes a whitening matrix from the covariance of each subject's data and transforms everyone to a common reference. It's like normalizing but smarter.
+Different people have different brain activity patterns even for the same task. Standard EA handles that by computing a separate whitening matrix for each subject. **My version is simpler:** it averages the covariance of every trial from every subject and applies that one matrix to everyone, so it doesn't correct for differences between people.
 
 ```python
 # Simplified version of what I did
@@ -181,7 +181,9 @@ whitening_matrix = inverse_sqrt(mean_cov)
 aligned_data = whitening_matrix @ original_data
 ```
 
-This single technique boosted my accuracy by like 5-8%.
+The covariances come from z-scored trials, but the matrix is applied to the filtered data before z-scoring.
+
+This single technique boosted my accuracy by like 5-8% on my validation split. Fitting one matrix per subject is the obvious next thing to try.
 
 ### Common Spatial Patterns (CSP)
 
@@ -194,6 +196,8 @@ I used Dirichlet random search to find optimal weights. Basically:
 2. Compute weighted average of all model predictions
 3. Keep the weights that give best accuracy
 4. Repeat 500-1000 times
+
+I picked the weights on the same validation trials I report accuracy on, so the ensemble score is a bit optimistic.
 
 ---
 
@@ -234,7 +238,7 @@ You can see the mu rhythm suppression during motor imagery, which is the classic
 
 Random chance is 25%, so 76.66% is about **3x better than guessing**.
 
-**What this score does and doesn't show:** I validated on a random 85/15 split of trials, so the same people appear in both training and validation. To see how much that helps, I later compared split types on the public PhysioNet EEGMMIDB recordings. With CSP + SVM, the mixed split scored 45.3% and holding out whole subjects scored 33.3%, a 12-point gap. Expect lower accuracy on new people. Code: `primary/leakage_diagnostic.py`, results: `primary/leakage_results/`.
+**What this score does and doesn't show:** I validated on a random 85/15 split of trials, so the same people appear in both training and validation. The alignment matrix was computed before that split, and the ensemble weights were tuned on the validation trials. To see how much the mixed split helps, I later compared split types on the public PhysioNet EEGMMIDB recordings. With CSP + SVM, the mixed split scored 45.3% and holding out whole subjects scored 33.3%, a 12-point gap. Expect lower accuracy on new people. Code: `primary/leakage_diagnostic.py`, results: `primary/leakage_results/`.
 
 ### Advanced Challenge
 

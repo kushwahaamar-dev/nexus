@@ -27,7 +27,7 @@ The hard part: the **test subjects are all new people**, so the model has to gen
 NEXUS is a **multi‑model ensemble** with strong preprocessing:
 
 1. **Bandpass filter (4–40 Hz)**  
-2. **Euclidean Alignment (EA)** to reduce subject differences  
+2. **Euclidean Alignment (EA)**, using one whitening matrix pooled over all training subjects  
 3. **Deep models** (EEGNet, CTNet, ATCNet, etc.)  
 4. **Classical CSP + SVM**  
 5. **Optimized ensemble weights** (Dirichlet search)
