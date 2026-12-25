@@ -1,6 +1,6 @@
 """
-Euclidean Alignment - FIXED with numerical stability
-=====================================================
+Euclidean Alignment
+===================
 Proper implementation that avoids overflow/NaN issues.
 """
 
@@ -13,7 +13,7 @@ class EuclideanAlignmentFixed:
     """
     Numerically stable Euclidean Alignment for cross-subject EEG transfer.
     
-    Fixes:
+    Numerical stability measures:
     1. Higher regularization (1e-4)
     2. Eigenvalue clipping to avoid near-zero values
     3. Robust matrix square root using eigendecomposition
@@ -29,26 +29,20 @@ class EuclideanAlignmentFixed:
     def _robust_sqrtm_inv(self, A):
         """Compute inverse matrix square root robustly using eigendecomposition."""
         try:
-            # Eigendecomposition (more stable than sqrtm for near-singular matrices)
             eigenvalues, eigenvectors = eigh(A)
             
-            # Clip eigenvalues to avoid numerical issues
             eigenvalues = np.clip(eigenvalues, 1e-8, None)
             
-            # Compute A^(-1/2) = V * diag(1/sqrt(eigenvalues)) * V.T
             sqrt_inv_eigenvalues = 1.0 / np.sqrt(eigenvalues)
             
-            # Check for numerical issues
             if np.any(~np.isfinite(sqrt_inv_eigenvalues)):
                 warnings.warn("Non-finite values in eigenvalues, using identity")
                 return np.eye(A.shape[0])
             
             result = (eigenvectors * sqrt_inv_eigenvalues) @ eigenvectors.T
             
-            # Ensure real values
             result = result.real
             
-            # Final sanity check
             if np.any(~np.isfinite(result)):
                 warnings.warn("Non-finite values in result, using identity")
                 return np.eye(A.shape[0])
@@ -78,7 +72,6 @@ class EuclideanAlignmentFixed:
         # Preserve regularization (per-trial reg + mean reg = 2 * reg * I)
         mean_cov[np.diag_indices(n_channels)] += 2.0 * self.reg
 
-        # Compute inverse square root robustly
         self.ref_matrix = self._robust_sqrtm_inv(mean_cov)
 
         return self
@@ -108,13 +101,10 @@ class EuclideanAlignmentFixed:
         return self.fit(X).transform(X)
 
 
-# Quick test
 if __name__ == '__main__':
-    # Create synthetic data
     np.random.seed(42)
     X = np.random.randn(100, 64, 656).astype(np.float32)
     
-    # Test alignment
     ea = EuclideanAlignmentFixed(reg=1e-4)
     X_aligned = ea.fit_transform(X)
     
@@ -122,4 +112,3 @@ if __name__ == '__main__':
     print(f"Output shape: {X_aligned.shape}")
     print(f"Has NaN: {np.any(np.isnan(X_aligned))}")
     print(f"Has Inf: {np.any(np.isinf(X_aligned))}")
-    print("✓ Euclidean Alignment working correctly!")

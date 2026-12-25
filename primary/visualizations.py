@@ -2,7 +2,6 @@
 EEG Topographic Visualizations
 ==============================
 Mu/Theta/Beta band power heatmaps for motor imagery classification.
-Aligns with judge feedback on baseline visualization strategies.
 """
 
 import numpy as np
@@ -79,38 +78,29 @@ def plot_topomap(powers, ax, title='', vmin=None, vmax=None, cmap='RdBu_r'):
     """Plot topographic heatmap."""
     from scipy.interpolate import griddata
     
-    # Get electrode positions
     x = np.array([CHANNEL_POSITIONS[i][0] for i in range(64)])
     y = np.array([CHANNEL_POSITIONS[i][1] for i in range(64)])
     
-    # Create interpolation grid
     xi = np.linspace(-1.1, 1.1, 100)
     yi = np.linspace(-1.1, 1.1, 100)
     Xi, Yi = np.meshgrid(xi, yi)
     
-    # Interpolate
     Zi = griddata((x, y), powers, (Xi, Yi), method='cubic')
     
-    # Mask outside head
     mask = Xi**2 + Yi**2 > 1.05
     Zi[mask] = np.nan
     
-    # Plot
     im = ax.contourf(Xi, Yi, Zi, levels=50, cmap=cmap, vmin=vmin, vmax=vmax)
     
-    # Draw head outline
     theta = np.linspace(0, 2*np.pi, 100)
     ax.plot(np.cos(theta), np.sin(theta), 'k-', linewidth=2)
     
-    # Draw nose
     ax.plot([0, 0.1, 0], [1, 1.15, 1], 'k-', linewidth=2)
     ax.plot([0, -0.1, 0], [1, 1.15, 1], 'k-', linewidth=2)
     
-    # Draw ears
     ax.plot([-1, -1.1, -1.1, -1], [0.1, 0.1, -0.1, -0.1], 'k-', linewidth=2)
     ax.plot([1, 1.1, 1.1, 1], [0.1, 0.1, -0.1, -0.1], 'k-', linewidth=2)
     
-    # Plot electrode positions
     ax.scatter(x, y, c='k', s=5, zorder=5)
     
     # Motor cortex markers (C3, Cz, C4 approximate)
@@ -134,14 +124,12 @@ def create_band_power_visualization(X, y, output_dir='visualizations'):
     bands = ['theta', 'mu', 'beta']
     band_labels = ['Theta (4-8 Hz)', 'Mu/Alpha (8-12 Hz)', 'Beta (13-30 Hz)']
     
-    # Compute mean band power per class
     class_powers = {band: [] for band in bands}
     
     for class_idx in range(4):
         class_data = X[y == class_idx]
         
         for band in bands:
-            # Average across trials
             powers = np.mean([compute_band_power(trial, band=band) for trial in class_data], axis=0)
             class_powers[band].append(powers)
     
@@ -158,7 +146,6 @@ def create_band_power_visualization(X, y, output_dir='visualizations'):
             ax = axes[class_idx, band_idx]
             powers = class_powers[band][class_idx]
             
-            # Log transform for better visualization
             powers_log = np.log10(powers + 1e-10)
             
             title = f'{CLASS_NAMES[class_idx]}\n{band_label}'
@@ -169,7 +156,6 @@ def create_band_power_visualization(X, y, output_dir='visualizations'):
     plt.close()
     print(f"  Saved: {output_dir}/band_power_by_class.png")
     
-    # Figure 2: Mu band differences (key for motor imagery!)
     fig, axes = plt.subplots(2, 3, figsize=(15, 10))
     fig.suptitle('Mu Band (8-12 Hz) Differences Between Classes\n(Key for Motor Imagery)', 
                  fontsize=14, fontweight='bold')
@@ -192,7 +178,6 @@ def create_band_power_visualization(X, y, output_dir='visualizations'):
         vmax = np.percentile(np.abs(diff), 95)
         im = plot_topomap(diff, ax, title=title, vmin=-vmax, vmax=vmax, cmap='RdBu_r')
     
-    # Add colorbar
     fig.subplots_adjust(right=0.85)
     cbar_ax = fig.add_axes([0.88, 0.15, 0.02, 0.7])
     cbar = fig.colorbar(im, cax=cbar_ax)
@@ -202,7 +187,6 @@ def create_band_power_visualization(X, y, output_dir='visualizations'):
     plt.close()
     print(f"  Saved: {output_dir}/mu_band_differences.png")
     
-    # Figure 3: Power spectrum comparison
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
     fig.suptitle('Power Spectral Density by Class (Motor Cortex Channels)', fontsize=14, fontweight='bold')
     
@@ -212,10 +196,8 @@ def create_band_power_visualization(X, y, output_dir='visualizations'):
         ax = axes[class_idx // 2, class_idx % 2]
         class_data = X[y == class_idx]
         
-        # Average across trials and motor channels
         avg_signal = np.mean(class_data[:, motor_channels, :], axis=(0, 1))
         
-        # Compute PSD
         freqs, psd = signal.welch(avg_signal, fs=160, nperseg=256)
         
         ax.semilogy(freqs, psd, color=COLORS[class_idx], linewidth=2)
@@ -244,7 +226,6 @@ def create_band_power_visualization(X, y, output_dir='visualizations'):
         ax = axes[class_idx]
         class_data = X[y == class_idx]
         
-        # Compute time-varying mu power for motor channels
         time_powers = []
         window_size = 32  # ~200ms at 160Hz
         
@@ -288,7 +269,6 @@ def create_method_comparison_figure(output_dir='visualizations'):
     
     fig, ax = plt.subplots(figsize=(14, 6))
     
-    # Pipeline stages
     stages = [
         ('Raw EEG\n64×656', '#e74c3c'),
         ('Bandpass\n4-40 Hz', '#3498db'),
@@ -298,7 +278,6 @@ def create_method_comparison_figure(output_dir='visualizations'):
         ('Prediction\n4 Classes', '#1abc9c'),
     ]
     
-    # Draw boxes
     box_width = 0.12
     spacing = 0.15
     start_x = 0.08
@@ -311,12 +290,10 @@ def create_method_comparison_figure(output_dir='visualizations'):
         ax.text(x + box_width/2, 0.5, label, ha='center', va='center', 
                 fontsize=10, fontweight='bold', color='white')
         
-        # Arrow
         if i < len(stages) - 1:
             ax.annotate('', xy=(x + box_width + 0.02, 0.5), xytext=(x + box_width + spacing - box_width - 0.02, 0.5),
                        arrowprops=dict(arrowstyle='->', color='black', lw=2))
     
-    # Ensemble detail
     ensemble_models = ['EEGNet', 'ATCNet', 'Conformer', 'STGNN', 'MixNet', 'CSP+SVM']
     for i, model in enumerate(ensemble_models):
         ax.text(0.68, 0.15 - i*0.03, f'• {model}', fontsize=8)
@@ -333,15 +310,11 @@ def create_method_comparison_figure(output_dir='visualizations'):
 
 
 if __name__ == '__main__':
-    print("=" * 60)
     print("  EEG Topographic Visualizations")
-    print("=" * 60)
     
-    # Load data
     print("\nLoading data...")
     data_dir = Path('/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training')
     
-    # Label mapping
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
     
     X_list, y_list = [], []
@@ -357,13 +330,10 @@ if __name__ == '__main__':
     y = np.concatenate(y_list)
     print(f"  Loaded: {X.shape[0]} trials, {X.shape[1]} channels, {X.shape[2]} samples")
     
-    # Create visualizations
     print("\nGenerating visualizations...")
     output_dir = '/Users/amar/Codes/Neurotrack/NEXUS/primary/visualizations'
     
     create_band_power_visualization(X, y, output_dir)
     create_method_comparison_figure(output_dir)
     
-    print("\n" + "=" * 60)
-    print("  Done! Visualizations saved to:", output_dir)
-    print("=" * 60)
+    print("  Visualizations saved to:", output_dir)

@@ -5,7 +5,6 @@ Implements classical and advanced feature extraction methods:
 - Common Spatial Patterns (CSP)
 - Power Spectral Density (PSD) features
 - Time-domain features
-- Wavelet features
 - Hjorth parameters
 """
 
@@ -88,21 +87,16 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
         Returns:
             Spatial filters, shape (n_channels, n_components)
         """
-        # Regularize covariances
         cov1 = self._regularize_cov(cov1)
         cov2 = self._regularize_cov(cov2)
         
-        # Composite covariance
         composite = cov1 + cov2
         
-        # Solve generalized eigenvalue problem
         eigenvalues, eigenvectors = eigh(cov1, composite)
         
-        # Sort by eigenvalue
         idx = np.argsort(eigenvalues)[::-1]
         eigenvectors = eigenvectors[:, idx]
         
-        # Select top and bottom components
         n_half = self.n_components // 2
         selected = np.concatenate([
             eigenvectors[:, :n_half],
@@ -167,14 +161,11 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
             W = filters.T.astype(work_dtype, copy=False)
             filtered = np.tensordot(W, X, axes=([1], [1])).transpose(1, 0, 2)
 
-            # Compute variance (CSP features)
             var = np.var(filtered, axis=2, dtype=np.float64)  # (n_epochs, n_components)
 
-            # Normalize variance
             var_sum = np.sum(var, axis=1, keepdims=True)
             var = var / np.where(var_sum == 0, 1.0, var_sum)
 
-            # Log transform
             if self.log:
                 var = np.log(var + 1e-10)
 
@@ -183,7 +174,6 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
         return np.hstack(features_list)
     
     def fit_transform(self, X: np.ndarray, y: np.ndarray) -> np.ndarray:
-        """Fit and transform in one step."""
         return self.fit(X, y).transform(X)
 
 
@@ -252,7 +242,6 @@ class FrequencyFeatureExtractor(BaseEstimator, TransformerMixin):
         return np.mean(psd[mask]) if np.any(mask) else 0.0
     
     def fit(self, X: np.ndarray, y=None) -> 'FrequencyFeatureExtractor':
-        """Fit (no-op for this transformer)."""
         return self
     
     def transform(self, X: np.ndarray) -> np.ndarray:
@@ -287,84 +276,6 @@ class FrequencyFeatureExtractor(BaseEstimator, TransformerMixin):
         return features.reshape(n_epochs, -1)
 
 
-class WaveletFeatureExtractor(BaseEstimator, TransformerMixin):
-    """
-    Extract wavelet-based features from EEG signals.
-    
-    Uses Discrete Wavelet Transform (DWT) to capture
-    time-frequency information at multiple scales.
-    """
-    
-    def __init__(
-        self,
-        wavelet: str = 'db4',
-        level: int = 4,
-        features: List[str] = None
-    ):
-        """
-        Args:
-            wavelet: Wavelet name (e.g., 'db4', 'sym5', 'coif3')
-            level: Decomposition level
-            features: Features to compute ('energy', 'entropy', 'mean', 'std')
-        """
-        self.wavelet = wavelet
-        self.level = level
-        self.features = features or ['energy', 'entropy']
-    
-    def _compute_features(self, coeffs: List[np.ndarray]) -> np.ndarray:
-        """Compute features from wavelet coefficients."""
-        features = []
-        
-        for coeff in coeffs:
-            if 'energy' in self.features:
-                features.append(np.sum(coeff ** 2))
-            if 'entropy' in self.features:
-                # Normalized energy for entropy
-                p = (coeff ** 2) / (np.sum(coeff ** 2) + 1e-10)
-                p = p[p > 0]  # Avoid log(0)
-                features.append(-np.sum(p * np.log2(p)))
-            if 'mean' in self.features:
-                features.append(np.mean(np.abs(coeff)))
-            if 'std' in self.features:
-                features.append(np.std(coeff))
-        
-        return np.array(features)
-    
-    def fit(self, X: np.ndarray, y=None) -> 'WaveletFeatureExtractor':
-        """Fit (no-op)."""
-        return self
-    
-    def transform(self, X: np.ndarray) -> np.ndarray:
-        """
-        Extract wavelet features.
-        
-        Args:
-            X: EEG data, shape (n_epochs, n_channels, n_timepoints)
-            
-        Returns:
-            Wavelet features
-        """
-        import pywt
-
-        n_epochs, n_channels, _ = X.shape
-        
-        # Compute features for first sample to get size
-        coeffs = pywt.wavedec(X[0, 0], self.wavelet, level=self.level)
-        n_features_per_channel = len(self._compute_features(coeffs))
-        
-        features = np.zeros((n_epochs, n_channels * n_features_per_channel))
-        
-        for epoch_idx in range(n_epochs):
-            epoch_features = []
-            for ch_idx in range(n_channels):
-                coeffs = pywt.wavedec(X[epoch_idx, ch_idx], self.wavelet, level=self.level)
-                ch_features = self._compute_features(coeffs)
-                epoch_features.extend(ch_features)
-            features[epoch_idx] = epoch_features
-        
-        return features
-
-
 class HjorthParameterExtractor(BaseEstimator, TransformerMixin):
     """
     Extract Hjorth parameters: Activity, Mobility, Complexity.
@@ -374,7 +285,6 @@ class HjorthParameterExtractor(BaseEstimator, TransformerMixin):
     """
     
     def fit(self, X: np.ndarray, y=None) -> 'HjorthParameterExtractor':
-        """Fit (no-op)."""
         return self
     
     def transform(self, X: np.ndarray) -> np.ndarray:
@@ -424,7 +334,6 @@ class StatisticalFeatureExtractor(BaseEstimator, TransformerMixin):
         self.n_segments = n_segments
     
     def fit(self, X: np.ndarray, y=None) -> 'StatisticalFeatureExtractor':
-        """Fit (no-op)."""
         return self
     
     def transform(self, X: np.ndarray) -> np.ndarray:
@@ -463,42 +372,9 @@ class StatisticalFeatureExtractor(BaseEstimator, TransformerMixin):
         return np.stack(stat_arrays, axis=-1).reshape(n_epochs, -1)
 
 
-class FeatureUnion:
-    """
-    Combine multiple feature extractors.
-    """
-    
-    def __init__(self, extractors: List[Tuple[str, BaseEstimator]]):
-        """
-        Args:
-            extractors: List of (name, extractor) tuples
-        """
-        self.extractors = extractors
-    
-    def fit(self, X: np.ndarray, y: np.ndarray = None) -> 'FeatureUnion':
-        """Fit all extractors."""
-        for name, extractor in self.extractors:
-            if hasattr(extractor, 'fit'):
-                extractor.fit(X, y)
-        return self
-    
-    def transform(self, X: np.ndarray) -> np.ndarray:
-        """Transform and concatenate features."""
-        features = []
-        for name, extractor in self.extractors:
-            feat = extractor.transform(X)
-            features.append(feat)
-        return np.hstack(features)
-    
-    def fit_transform(self, X: np.ndarray, y: np.ndarray = None) -> np.ndarray:
-        """Fit and transform."""
-        return self.fit(X, y).transform(X)
-
-
 if __name__ == '__main__':
     from pathlib import Path
     
-    # Load sample data
     data_root = Path(__file__).parent.parent.parent / '[Public] Dataset + Challenge Statement' / 'Dataset'
     X = np.load(data_root / 'Training' / 'X_train_1.npy')
     y = np.load(data_root / 'Training' / 'y_train_1.npy', allow_pickle=True)
@@ -506,29 +382,19 @@ if __name__ == '__main__':
     print(f"Data shape: {X.shape}")
     print(f"Labels shape: {y.shape}")
     
-    # Encode labels
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
     y_encoded = np.array([label_map[str(l)] for l in y])
     
-    # Test CSP
     print("\n--- CSP Features ---")
     csp = CSPExtractor(n_components=6)
     csp_features = csp.fit_transform(X, y_encoded)
     print(f"CSP features shape: {csp_features.shape}")
     
-    # Test Frequency Features
     print("\n--- Frequency Features ---")
     freq_extractor = FrequencyFeatureExtractor()
     freq_features = freq_extractor.fit_transform(X)
     print(f"Frequency features shape: {freq_features.shape}")
     
-    # Test Wavelet Features
-    print("\n--- Wavelet Features ---")
-    wavelet_extractor = WaveletFeatureExtractor()
-    wavelet_features = wavelet_extractor.fit_transform(X)
-    print(f"Wavelet features shape: {wavelet_features.shape}")
-    
-    # Test Hjorth Parameters
     print("\n--- Hjorth Parameters ---")
     hjorth_extractor = HjorthParameterExtractor()
     hjorth_features = hjorth_extractor.fit_transform(X)

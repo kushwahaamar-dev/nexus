@@ -6,11 +6,10 @@ the primary challenge (real movement classification) and the advanced
 challenge (real vs imagined + limb classification).
 """
 
-import os
 import re
 import numpy as np
 from pathlib import Path
-from typing import Dict, List, Tuple, Optional, Union
+from typing import Dict, Tuple, Optional, Union
 from dataclasses import dataclass
 import torch
 from torch.utils.data import Dataset, DataLoader
@@ -56,7 +55,6 @@ class LabelEncoder:
             # labels might be numpy records with 'limb' field
             encoded = []
             for l in labels:
-                # Handle numpy records
                 if hasattr(l, 'limb'):
                     limb_str = str(l.limb)
                 elif isinstance(l, (tuple, np.void)) and len(l) >= 1:
@@ -69,7 +67,6 @@ class LabelEncoder:
             # labels are numpy records with 'limb' and 'execution_type' fields
             encoded = np.zeros((len(labels), 2), dtype=np.int64)
             for i, l in enumerate(labels):
-                # Handle numpy records
                 if hasattr(l, 'limb') and hasattr(l, 'execution_type'):
                     limb_str = str(l.limb)
                     exec_str = str(l.execution_type)
@@ -97,7 +94,6 @@ class LabelEncoder:
     
     @property
     def n_classes(self) -> int:
-        """Number of limb classes."""
         return len(self.PRIMARY_CLASSES)
 
 
@@ -126,7 +122,6 @@ class EEGDataLoader:
         self.load_baseline = load_baseline
         self.label_encoder = LabelEncoder(task)
         
-        # Set directories based on task
         if task == 'primary':
             self.training_dir = self.data_root / 'Training'
             self.evaluation_dir = self.data_root / 'Evaluation'
@@ -162,7 +157,6 @@ class EEGDataLoader:
         """
         participants = {}
         
-        # Find all X_train files
         if self.task == 'primary':
             pattern = 'X_train_*.npy'
             y_prefix = 'y_train_'
@@ -175,14 +169,12 @@ class EEGDataLoader:
         for x_file in x_files:
             pid = self._extract_participant_id(x_file.name)
             
-            # Load X data
             X = np.load(x_file)
             
             # Load y labels
             y_file = self.training_dir / f'{y_prefix}{pid}.npy'
             y = np.load(y_file, allow_pickle=True) if y_file.exists() else None
             
-            # Load baseline if requested
             baseline_open, baseline_closed = None, None
             if self.load_baseline:
                 baseline_open, baseline_closed = self._load_baseline(pid)
@@ -206,7 +198,6 @@ class EEGDataLoader:
         """
         participants = {}
         
-        # Find all X_eval files
         if self.task == 'primary':
             x_files = list(self.evaluation_dir.glob('X_eval_*.npy'))
         else:
@@ -215,10 +206,8 @@ class EEGDataLoader:
         for x_file in x_files:
             pid = self._extract_participant_id(x_file.name)
             
-            # Load X data only (no labels for evaluation)
             X = np.load(x_file)
             
-            # Load baseline if requested
             baseline_open, baseline_closed = None, None
             if self.load_baseline:
                 baseline_open, baseline_closed = self._load_baseline(pid)
@@ -299,11 +288,9 @@ class EEGDataset(Dataset):
     def __getitem__(self, idx: int) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         x = self.X[idx]
         
-        # Apply preprocessing transform
         if self.transform is not None:
             x = self.transform(x)
         
-        # Apply augmentation during training
         if self.training and self.augmentor is not None:
             x = self.augmentor(x)
         

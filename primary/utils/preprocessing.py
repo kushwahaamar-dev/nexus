@@ -10,9 +10,8 @@ Implements comprehensive signal preprocessing including:
 """
 
 import numpy as np
-from scipy import signal
 from scipy.signal import butter, filtfilt, iirnotch
-from typing import Tuple, Optional, Dict, List
+from typing import Tuple, Dict
 import warnings
 
 
@@ -73,7 +72,6 @@ class EEGPreprocessor:
         Returns:
             Filtered data, same shape as input
         """
-        # Handle both 2D and 3D inputs
         if data.ndim == 2:
             return filtfilt(self.b_band, self.a_band, data, axis=1)
         elif data.ndim == 3:
@@ -115,7 +113,6 @@ class EEGPreprocessor:
             return data
         
         if method == 'zscore':
-            # Z-score normalization per channel
             if data.ndim == 2:
                 mean = np.mean(data, axis=1, keepdims=True)
                 std = np.std(data, axis=1, keepdims=True)
@@ -128,7 +125,6 @@ class EEGPreprocessor:
             return (data - mean) / std
         
         elif method == 'minmax':
-            # Min-max normalization to [-1, 1]
             if data.ndim == 2:
                 data_min = np.min(data, axis=1, keepdims=True)
                 data_max = np.max(data, axis=1, keepdims=True)
@@ -156,7 +152,6 @@ class EEGPreprocessor:
         if data.ndim != 3:
             raise ValueError("Expected 3D input for artifact detection")
         
-        # Check for amplitude exceeding threshold
         max_amp = np.max(np.abs(data), axis=(1, 2))
         clean_mask = max_amp < self.artifact_threshold
         
@@ -191,11 +186,9 @@ class EEGPreprocessor:
         if not baselines:
             return data
         
-        # Compute mean baseline across all available recordings
         combined = np.concatenate(baselines, axis=-1) if baselines[0].ndim == 2 else baselines[0]
         channel_means = np.mean(combined, axis=-1, keepdims=True)
         
-        # Subtract baseline
         if data.ndim == 2:
             return data - channel_means
         else:
@@ -228,19 +221,15 @@ class EEGPreprocessor:
         """
         processed = data.copy().astype(np.float32)
         
-        # Apply baseline correction first
         if apply_baseline_correction:
             processed = self.baseline_correct(processed, baseline_open, baseline_closed)
         
-        # Apply notch filter
         if apply_notch:
             processed = self.notch_filter(processed)
         
-        # Apply bandpass filter
         if apply_bandpass:
             processed = self.bandpass_filter(processed)
         
-        # Normalize
         if apply_normalize:
             processed = self.normalize(processed)
         
@@ -418,13 +407,10 @@ class ERDERSComputer:
         Returns:
             ERD/ERS values, shape (n_epochs, n_channels, n_timepoints)
         """
-        # Extract band-limited signal
         band_data = self.band_extractor.extract_band(data, band)
         
-        # Compute instantaneous power (squared amplitude)
         power = band_data ** 2
         
-        # Compute baseline power
         baseline_power = np.mean(
             power[:, :, self.baseline_start:self.baseline_end],
             axis=2,
@@ -434,43 +420,9 @@ class ERDERSComputer:
         # Avoid division by zero
         baseline_power = np.maximum(baseline_power, 1e-10)
         
-        # Compute ERD/ERS
         erd_ers = (power - baseline_power) / baseline_power * 100
         
         return erd_ers
-    
-    def compute_erd_ers_features(
-        self,
-        data: np.ndarray,
-        n_time_windows: int = 4
-    ) -> np.ndarray:
-        """
-        Compute ERD/ERS features for classification.
-        
-        Divides the epoch into time windows and computes mean ERD/ERS
-        for mu and beta bands in each window.
-        
-        Args:
-            data: EEG data, shape (n_epochs, n_channels, n_timepoints)
-            n_time_windows: Number of time windows
-            
-        Returns:
-            Features, shape (n_epochs, n_channels, n_time_windows, 2)
-        """
-        n_epochs, n_channels, n_timepoints = data.shape
-        window_size = n_timepoints // n_time_windows
-        
-        features = np.zeros((n_epochs, n_channels, n_time_windows, 2))
-        
-        for i, band in enumerate(['mu', 'beta']):
-            erd_ers = self.compute_erd_ers(data, band)
-            
-            for w in range(n_time_windows):
-                start = w * window_size
-                end = start + window_size
-                features[:, :, w, i] = np.mean(erd_ers[:, :, start:end], axis=2)
-        
-        return features
 
 
 if __name__ == '__main__':
