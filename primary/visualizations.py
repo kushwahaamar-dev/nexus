@@ -9,6 +9,8 @@ import matplotlib.pyplot as plt
 from scipy import signal
 from pathlib import Path
 import warnings
+
+trapezoid = getattr(np, 'trapezoid', None) or np.trapz
 warnings.filterwarnings('ignore')
 
 # Standard 10-20 electrode positions (approximate 2D projection for 64 channels)
@@ -69,7 +71,7 @@ def compute_band_power(data, fs=160, band='mu'):
         # Find frequency band
         idx = np.logical_and(freqs >= low, freqs <= high)
         # Integrate power in band
-        powers[ch] = np.trapz(psd[idx], freqs[idx])
+        powers[ch] = trapezoid(psd[idx], freqs[idx])
     
     return powers
 
@@ -313,7 +315,7 @@ if __name__ == '__main__':
     print("  EEG Topographic Visualizations")
     
     print("\nLoading data...")
-    data_dir = Path('/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training')
+    data_dir = Path(__file__).resolve().parent.parent.parent / '[Public] Dataset + Challenge Statement' / 'Dataset' / 'Training'
     
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
     
@@ -331,7 +333,7 @@ if __name__ == '__main__':
     print(f"  Loaded: {X.shape[0]} trials, {X.shape[1]} channels, {X.shape[2]} samples")
     
     print("\nGenerating visualizations...")
-    output_dir = '/Users/amar/Codes/Neurotrack/NEXUS/primary/visualizations'
+    output_dir = str(Path(__file__).resolve().parent / 'visualizations')
     
     create_band_power_visualization(X, y, output_dir)
     create_method_comparison_figure(output_dir)

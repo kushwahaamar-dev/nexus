@@ -216,6 +216,13 @@ def test_rocket_apply_kernel_matches_reference(seed, n_times, kernel_len, dilati
         assert 0.0 <= ppv <= 1.0
 
 
+def test_csp_odd_component_count_keeps_requested_filters():
+    X = _make_eeg(0, 16, 8, 128, dtype=np.float32)
+    y = np.tile(np.arange(4), 4)
+    f = CSPExtractor(n_components=1).fit_transform(X, y)
+    assert f.shape == (16, 4)
+
+
 @settings(max_examples=12, deadline=None)
 @given(seed=st.integers(0, 10_000))
 def test_feature_extractors_shapes_and_finiteness(seed):

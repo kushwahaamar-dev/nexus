@@ -64,8 +64,8 @@ class CSPFixed:
                     n = self.n_components // 2
                     selected = np.concatenate([idx[:n], idx[-n:]])
                     self.filters[(c1, c2)] = eigvecs[:, selected]
-                except:
-                    # Fallback to identity
+                except np.linalg.LinAlgError:
+                    print(f"Warning: CSP eigh failed for classes {c1},{c2}; using channel selection")
                     self.filters[(c1, c2)] = np.eye(n_channels)[:, :self.n_components]
         
         return self
@@ -157,7 +157,7 @@ def main():
     print(f"Device: {device}")
     
     print("\nLoading data...")
-    data_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training")
+    data_dir = Path(__file__).resolve().parent.parent.parent / "[Public] Dataset + Challenge Statement" / "Dataset" / "Training"
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
     
     X_list, y_list = [], []

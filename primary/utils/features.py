@@ -98,9 +98,10 @@ class CSPExtractor(BaseEstimator, TransformerMixin):
         eigenvectors = eigenvectors[:, idx]
         
         n_half = self.n_components // 2
+        n_tail = self.n_components - n_half
         selected = np.concatenate([
             eigenvectors[:, :n_half],
-            eigenvectors[:, -n_half:]
+            eigenvectors[:, eigenvectors.shape[1] - n_tail:]
         ], axis=1)
         
         return selected

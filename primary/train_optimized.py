@@ -19,6 +19,7 @@ from pathlib import Path
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
 from scipy import signal
+from scipy.linalg import eigh
 import sys
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -63,7 +64,8 @@ class CSPExtractor:
                 X1, X2 = X[y == c1], X[y == c2]
                 cov1 = np.mean([np.cov(x) for x in X1], axis=0)
                 cov2 = np.mean([np.cov(x) for x in X2], axis=0)
-                eigvals, eigvecs = np.linalg.eigh(np.linalg.inv(cov1 + cov2) @ cov1)
+                reg = 1e-6 * np.eye(cov1.shape[0])
+                eigvals, eigvecs = eigh(cov1 + reg, cov1 + cov2 + 2 * reg)
                 idx = np.argsort(eigvals)
                 n = self.n_components // 2
                 self.filters[(c1, c2)] = eigvecs[:, np.concatenate([idx[:n], idx[-n:]])]
@@ -135,7 +137,7 @@ def main():
     print(f"Device: {device}")
     
     print("\nLoading data...")
-    data_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training")
+    data_dir = Path(__file__).resolve().parent.parent.parent / "[Public] Dataset + Challenge Statement" / "Dataset" / "Training"
     label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
     
     X_list, y_list = [], []

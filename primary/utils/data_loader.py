@@ -241,6 +241,8 @@ class EEGDataLoader:
         pid_list = []
         
         for pid, data in sorted(participants.items()):
+            if data.y is None:
+                raise FileNotFoundError(f"Missing training labels for participant {pid}")
             X_list.append(data.X)
             y_list.append(data.y)
             pid_list.extend([pid] * len(data.X))

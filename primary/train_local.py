@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Simple Local Training - Run this directly in terminal:
-    cd /Users/amar/Codes/Neurotrack/NEXUS/primary
+    cd NEXUS/primary
     python3 train_local.py
 """
 
@@ -27,7 +27,7 @@ device = 'mps' if torch.backends.mps.is_available() else 'cpu'
 print(f"Device: {device}")
 
 print("Loading data...")
-data_dir = Path("/Users/amar/Codes/Neurotrack/[Public] Dataset + Challenge Statement/Dataset/Training")
+data_dir = Path(__file__).resolve().parent.parent.parent / "[Public] Dataset + Challenge Statement" / "Dataset" / "Training"
 label_map = {'left_hand': 0, 'right_hand': 1, 'both_hands': 2, 'both_feet': 3}
 
 X_list, y_list = [], []
