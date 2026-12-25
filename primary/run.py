@@ -60,9 +60,9 @@ def find_latest_checkpoint(checkpoints_dir: Path, task: str) -> str:
     if not checkpoints_dir.exists():
         return None
     
-    prefix = 'challenge_' if task == 'challenge' else ''
-    candidates = [d for d in checkpoints_dir.iterdir() 
-                  if d.is_dir() and (not prefix or d.name.startswith(prefix))]
+    is_challenge = lambda d: d.name.startswith('challenge_')
+    candidates = [d for d in checkpoints_dir.iterdir()
+                  if d.is_dir() and is_challenge(d) == (task == 'challenge')]
     
     if not candidates:
         return None

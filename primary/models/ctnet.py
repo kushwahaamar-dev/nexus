@@ -395,7 +395,7 @@ class TCFormer(nn.Module):
     
     Combines:
     - Multi-kernel CNN for spatial-temporal features
-    - Transformer encoder with grouped query attention
+    - Transformer encoder
     - Temporal Convolutional Network head with dilated convolutions
     
     Reference: TCFormer (2025) - State-of-the-art on BCI benchmarks.

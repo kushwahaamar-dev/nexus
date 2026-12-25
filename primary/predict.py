@@ -6,11 +6,10 @@ Generates predictions for the Rice Datathon 2026 Neurotech Challenge.
 
 Outputs:
 - Primary challenge: y_pred_A.npy files (N x 1)
-- Advanced challenge: y_pred_challenge_A.npy files (N x 2)
+- Advanced challenge: see advanced/generate_advanced_predictions.py
 
 Usage:
     python predict.py --task primary --checkpoint_dir ./checkpoints/TIMESTAMP
-    python predict.py --task challenge --checkpoint_dir ./checkpoints/TIMESTAMP
 """
 
 import sys
@@ -91,12 +90,14 @@ def ensemble_predict(
     X: np.ndarray,
     device: str = 'cuda',
     batch_size: int = 32
-) -> np.ndarray:
+) -> Tuple[np.ndarray, np.ndarray]:
     """
     Generate ensemble predictions from multiple models.
     
-    Uses soft voting (probability averaging).
+    Uses soft voting (probability averaging). Returns (predictions, avg_probs).
     """
+    if not models:
+        raise ValueError("ensemble_predict needs at least one model")
     all_probs = []
     
     for name, model in models:
@@ -134,6 +135,12 @@ def main():
     parser.add_argument('--train_epochs', type=int, default=50,
                         help='Epochs for quick training if no checkpoints')
     args = parser.parse_args()
+    
+    if args.task == 'challenge':
+        # This pipeline has no execution-type model; the advanced challenge
+        # submission comes from advanced/generate_advanced_predictions.py.
+        parser.error("--task challenge is not supported here; "
+                     "use advanced/generate_advanced_predictions.py")
     
     if args.device == 'auto':
         if torch.cuda.is_available():
@@ -242,19 +249,8 @@ def main():
         
         pred_labels = label_encoder.decode(pred_indices)
         
-        if args.task == 'primary':
-            output_file = output_dir / f'y_pred_{pid}.npy'
-            np.save(output_file, pred_labels)
-        else:
-            # For challenge, we need to predict both limb and execution type
-            # For now, predict limb type only (real vs imagined would need separate model)
-            output_file = output_dir / f'y_pred_challenge_{pid}.npy'
-            
-            # Create dummy predictions for execution type (all 'real')
-            # In practice, you'd train a separate model for this
-            exec_labels = np.array(['real'] * len(pred_labels))
-            combined_labels = np.column_stack([pred_labels, exec_labels])
-            np.save(output_file, combined_labels)
+        output_file = output_dir / f'y_pred_{pid}.npy'
+        np.save(output_file, pred_labels)
         
         print(f"Saved predictions for participant {pid}: {len(pred_labels)} epochs")
     

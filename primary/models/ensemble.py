@@ -159,6 +159,10 @@ class EnsembleClassifier:
             return np.tensordot(active_weights, all_probs, axes=([0], [0]))
 
         elif self.voting == 'stacking':
+            if len(active_indices) != len(self.models):
+                raise RuntimeError(
+                    "Stacking needs every base model; the meta-learner was fitted on all of them"
+                )
             # Meta-learner: (n_samples, n_active * n_classes)
             meta_features = all_probs.transpose(1, 0, 2).reshape(X.shape[0], -1)
             return self.meta_learner.predict_proba(meta_features)

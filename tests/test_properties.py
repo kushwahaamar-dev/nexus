@@ -320,6 +320,17 @@ def test_ensemble_weighted_partial_failure_preserves_simplex():
     np.testing.assert_allclose(out.sum(axis=1), 1.0, atol=1e-12)
 
 
+def test_ensemble_stacking_fails_clearly_when_a_model_fails():
+    """Regression: a stacking ensemble must not feed a narrower feature matrix to the meta-learner."""
+    EnsembleClassifier = _ensemble_cls()
+    p = np.array([[0.9, 0.1], [0.2, 0.8]])
+    models = [("m0", _DummyProbModel(p)), ("m1", _DummyProbModel(p, fail=True))]
+    ens = EnsembleClassifier(models, voting="stacking", device="cpu")
+
+    with pytest.raises(RuntimeError, match="Stacking needs every base model"):
+        ens.predict_proba(np.zeros((2, 4, 8), dtype=np.float32))
+
+
 def test_ensemble_rejects_invalid_weights():
     """Regression: negative, zero-sum, or mismatched weights must raise ValueError."""
     EnsembleClassifier = _ensemble_cls()
@@ -391,3 +402,19 @@ def test_subject_grouped_split_has_zero_leakage(n_subjects, epochs_per_subject, 
     assert set(tr_k).isdisjoint(set(va_k))
     assert set(pids[tr_k]).isdisjoint(set(pids[va_k]))
     assert len(tr_k) + len(va_k) == n_total
+
+
+def test_find_latest_checkpoint_keeps_tasks_apart(tmp_path):
+    """Regression: a newer challenge_* run must not be picked for the primary task."""
+    import os
+    from run import find_latest_checkpoint
+
+    primary = tmp_path / "20260101_000000"
+    challenge = tmp_path / "challenge_20260102_000000"
+    primary.mkdir()
+    challenge.mkdir()
+    os.utime(primary, (1, 1))
+    os.utime(challenge, (2, 2))
+
+    assert find_latest_checkpoint(tmp_path, "primary") == str(primary)
+    assert find_latest_checkpoint(tmp_path, "challenge") == str(challenge)
